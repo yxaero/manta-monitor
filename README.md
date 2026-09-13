@@ -68,7 +68,11 @@ Per `PC数据对接说明.md` v0x01 + `SYSMON_EXPAND_CN.md` §3:
 - 1 Hz while the footer switch is ON, stops within one tick when OFF;
   device rescan every send tick while armed, so replug just works
 
-## macOS (code complete, needs a Mac to build + verify)
+## macOS — see [README-MAC.md](README-MAC.md)
+
+> Start with `bash native/mac-probe.sh` on the Mac. Nothing in the macOS
+> path has ever been compiled, so the first job is finding out which
+> assumptions survive real hardware — not building an app.
 
 `src/sensors/mac.js` + `native/mac-sensors/` (Swift helper: SMC temperatures via
 key enumeration — chip-agnostic across Intel/Apple Silicon — and IOAccelerator
