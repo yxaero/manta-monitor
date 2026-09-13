@@ -104,6 +104,12 @@ class Lhm {
         minCloseMenuItem: 'true',
         runWebServerMenuItem: 'true',
         listenerPort: String(PORT),
+        // loopback only. "+" is an HttpListener wildcard binding every
+        // interface, which with auth off serves full host telemetry to the
+        // LAN and trips a firewall prompt. Re-asserted every launch so a
+        // stale or user-edited config cannot reopen it.
+        listenerIp: '127.0.0.1',
+        authenticationEnabled: 'false',
       };
       for (const [k, v] of Object.entries(want)) {
         const re = new RegExp(`<add key="${k}" value="[^"]*"`);

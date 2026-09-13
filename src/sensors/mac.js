@@ -20,9 +20,15 @@ const STALE_MS = 5000;
 
 const HELPER_CANDIDATES = [
   process.env.MANTA_MAC_HELPER,
+  // universal build (swift build --arch arm64 --arch x86_64) lands here...
+  path.join(__dirname, '..', '..', 'native', 'mac-sensors', '.build', 'apple', 'Products', 'Release', 'manta-sensors'),
+  // ...single-arch dev build here
   path.join(__dirname, '..', '..', 'native', 'mac-sensors', '.build', 'release', 'manta-sensors'),
   path.join(process.resourcesPath || '', 'manta-sensors'),
 ].filter(Boolean);
+
+const HELPER_RETRY_MS = 5000;
+const HELPER_FATAL_RETRY_MS = 60000;   // spawn failures are usually permanent; back off hard
 
 class MacProvider {
   constructor() {
@@ -76,8 +82,34 @@ class MacProvider {
       console.error('mac-sensors helper not built — temps/GPU load will show "—". See README (swift build).');
       return;
     }
+    // Packagers do not reliably preserve the exec bit through zip/DMG round
+    // trips. Without this the spawn below fails EACCES.
+    try { fs.chmodSync(bin, 0o755); } catch (e) { /* read-only or already fine */ }
+
     const h = spawn(bin, [], { stdio: ['ignore', 'pipe', 'pipe'] });
     this.helper = h;
+
+    // A failed spawn can emit BOTH 'error' and 'exit', so funnel them through
+    // one guarded path — otherwise each failure would schedule two restarts,
+    // and the helper count would double on every cycle.
+    let scheduled = false;
+    const restart = delay => {
+      if (scheduled) return;
+      scheduled = true;
+      this.helper = null;
+      if (!this.disposed) setTimeout(() => this.startHelper(), delay);
+    };
+
+    // MUST exist. An unhandled 'error' on a ChildProcess is an uncaught
+    // exception that takes down the whole Electron main process — so a lost
+    // exec bit (EACCES) or a wrong-architecture helper (ENOEXEC) would kill
+    // the app at startup rather than just losing temperatures.
+    h.on('error', e => {
+      console.error('mac-sensors spawn failed:', e.code || e.message, '-', bin);
+      this.helperData = null;
+      restart(HELPER_FATAL_RETRY_MS);
+    });
+
     let buf = '';
     h.stdout.on('data', d => {
       buf += d;
@@ -88,7 +120,7 @@ class MacProvider {
       }
     });
     h.stderr.on('data', d => console.error('mac-sensors:', String(d).trim().slice(0, 200)));
-    h.on('exit', () => { this.helper = null; if (!this.disposed) setTimeout(() => this.startHelper(), 5000); });
+    h.on('exit', () => restart(HELPER_RETRY_MS));
   }
 
   helperVal(key) {
@@ -110,7 +142,12 @@ class MacProvider {
     // one aggregate throughput figure (macOS has no per-drive rates without root)
     const readMB = fsIo && fsIo.rx_sec != null ? round1(fsIo.rx_sec / 1024 / 1024) : null;
     const writeMB = fsIo && fsIo.wx_sec != null ? round1(fsIo.wx_sec / 1024 / 1024) : null;
-    const rootFs = fsSizes.find(f => f.mount === '/' || f.mount === '/System/Volumes/Data') || fsSizes[0];
+    // Prefer the DATA volume. Since Catalina, "/" is the sealed read-only
+    // system volume and sits at ~100% used, so matching it first made every
+    // modern Mac report a full disk. User data lives on /System/Volumes/Data.
+    const rootFs = fsSizes.find(f => f.mount === '/System/Volumes/Data')
+      || fsSizes.find(f => f.mount === '/')
+      || fsSizes[0];
     const disks = this.static.diskCaps.length ? this.static.diskCaps.map((d, i) => ({
       name: d.name || `DISK ${i}`,
       temp: null,                              // no user-space NVMe temp on macOS

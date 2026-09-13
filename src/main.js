@@ -234,12 +234,23 @@ app.whenReady().then(async () => {
   createPanel();
   tray = new Tray(drawTrayIcon());
   tray.setToolTip('Manta Monitor');
-  tray.on('click', togglePanel);
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const trayMenu = Menu.buildFromTemplate([
     { label: 'Open panel', click: togglePanel },
     { type: 'separator' },
     { label: 'Quit Manta Monitor', click: () => app.quit() },
-  ]));
+  ]);
+  tray.on('click', togglePanel);
+  if (process.platform === 'darwin') {
+    // An NSStatusItem with an attached menu pops that menu on mouse-down, so
+    // setContextMenu() suppresses 'click' and the panel becomes unreachable.
+    // Left-click opens the panel, right-click gets the menu — the macOS
+    // convention anyway.
+    tray.on('right-click', () => tray.popUpContextMenu(trayMenu));
+  } else {
+    // Linux AppIndicator/StatusNotifierItem frequently never emits 'click',
+    // so the menu is the only reliable affordance there; Windows gets both.
+    tray.setContextMenu(trayMenu);
+  }
 
   await provider.init();
   await tick();
