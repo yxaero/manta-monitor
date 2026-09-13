@@ -302,6 +302,17 @@ function dumpPaths() {
     lhmDir: probe(paths.lhmDir),
     lhmExe: probe(paths.lhmExe),
     installScript: probe(paths.script('install-fps-service.ps1')),
+    // Positive confirmation that the single shipped node-hid prebuild resolves.
+    // The build filters out 12 of 13 platform triples, so a wrong filter would
+    // show up here and nowhere else until the Manta link silently never connects.
+    nodeHid: (() => {
+      try {
+        const HID = require('node-hid');
+        return { loaded: true, devices: HID.devices().length };
+      } catch (e) {
+        return { loaded: false, error: e.message };
+      }
+    })(),
   };
   process.stdout.write(JSON.stringify(out, null, 2) + '\n');
   app.exit(out.insideAsar ? 1 : 0);

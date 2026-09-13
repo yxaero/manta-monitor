@@ -31,6 +31,21 @@ files:
   - "package.json"
   - "!**/*.{md,map,ts,tsx}"
   - "!**/__pycache__/**"
+  # node-hid ships prebuilds for 13 platform triples; a Windows x64 build needs
+  # exactly one. pkg-prebuilds resolves by platform+arch at runtime, so the rest
+  # are dead weight (and 12 unused .node binaries next to a tray app is also
+  # needless AV surface).
+  - "!**/node_modules/node-hid/prebuilds/*darwin*/**"
+  - "!**/node_modules/node-hid/prebuilds/*linux*/**"
+  - "!**/node_modules/node-hid/prebuilds/*ia32*/**"
+  - "!**/node_modules/node-hid/prebuilds/*win32-arm64*/**"
+
+# Electron ships 55 locale .pak files (~41 MB). The UI has no i18n yet - every
+# string is a hardcoded English literal - so shipping 54 unused ones is pure
+# weight. REVISIT when the i18n retrofit lands: this list must then grow to
+# match the locales actually offered.
+electronLanguages:
+  - en-US
 
 asarUnpack:
   - "**/*.node"                      # native addons cannot be dlopen'd from inside an asar
@@ -38,7 +53,13 @@ asarUnpack:
 extraResources:
   - from: lhm
     to: lhm
-    filter: ["**/*", "!*.xml", "!*.log"]   # never ship generated state
+    filter:
+      - "**/*"
+      - "!*.xml"                     # generated state + LibreHardwareMonitorLib.xml
+      - "!*.log"                     #   (400 KB of doc comments, unused at runtime)
+      # TaskScheduler satellite assemblies: localised exception strings only,
+      # and we run LibreHardwareMonitor headless.
+      - "!{de,es,fr,it,ja,pl,ru,sv,tr,zh-CN,zh-Hant}/**"
   - from: scripts
     to: scripts
     filter: ["*.ps1"]
