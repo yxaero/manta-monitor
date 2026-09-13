@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace MantaMonitor
+{
+    /// <summary>
+    /// Flat JSON settings.
+    ///
+    /// Portable-first: stored beside the exe so the whole app travels on a USB
+    /// stick, falling back to %APPDATA% when the folder is read-only (Program
+    /// Files, a network share, a locked-down machine).
+    ///
+    /// Written atomically - temp file then replace - because the Electron
+    /// build's plain writeFileSync could truncate on a crash or power loss, and
+    /// its constructor then silently reset EVERY setting to defaults with no
+    /// log, no backup and no notice. Here a corrupt file is preserved as
+    /// .corrupt for support and the failure is logged.
+    /// </summary>
+    public sealed class Settings
+    {
+        private readonly string _path;
+        private readonly JavaScriptSerializer _js = new JavaScriptSerializer();
+        private Dictionary<string, object> _d;
+
+        public Settings()
+        {
+            _path = ResolvePath();
+            Load();
+        }
+
+        public string Path => _path;
+
+        private static string ResolvePath()
+        {
+            string beside = System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "settings.json");
+            try
+            {
+                // Probe writability rather than guessing from the path.
+                string probe = beside + ".probe";
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return beside;
+            }
+            catch
+            {
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Manta Monitor");
+                try { Directory.CreateDirectory(dir); } catch { }
+                return System.IO.Path.Combine(dir, "settings.json");
+            }
+        }
+
+        private static Dictionary<string, object> Defaults() => new Dictionary<string, object>
+        {
+            { "mode", "compact" },
+            { "pollMs", 1000 },
+            { "send", false },
+            { "theme", new Dictionary<string, object> { { "base", "oceanic" }, { "accent", "lime" } } },
+            { "launchAtLogin", false },
+            // Override if a firmware build enumerates differently.
+            { "mantaVid", 0x0079 },
+            { "mantaPid", 0x198C },
+        };
+
+        private void Load()
+        {
+            _d = Defaults();
+            if (!File.Exists(_path)) { Log.Info("settings: first run, using defaults (" + _path + ")"); return; }
+            try
+            {
+                var parsed = _js.DeserializeObject(File.ReadAllText(_path)) as Dictionary<string, object>;
+                if (parsed == null) throw new InvalidDataException("not a JSON object");
+                foreach (var kv in parsed)
+                {
+                    // One level deep, so a partial theme object does not wipe the rest.
+                    if (kv.Key == "theme" && kv.Value is Dictionary<string, object> t &&
+                        _d["theme"] is Dictionary<string, object> cur)
+                    {
+                        foreach (var tk in t) cur[tk.Key] = tk.Value;
+                    }
+                    else _d[kv.Key] = kv.Value;
+                }
+                Log.Info("settings loaded from " + _path);
+            }
+            catch (Exception e)
+            {
+                // Keep the bad file. Silently reverting to defaults is how a
+                // user loses their configuration and nobody ever finds out why.
+                Log.Error("settings unreadable, using defaults: " + e.Message);
+                try { File.Copy(_path, _path + ".corrupt", true); } catch { }
+                _d = Defaults();
+            }
+        }
+
+        public object All() => _d;
+
+        public T Get<T>(string key, T fallback = default(T))
+        {
+            if (!_d.TryGetValue(key, out var v) || v == null) return fallback;
+            try { return (T)Convert.ChangeType(v, typeof(T), System.Globalization.CultureInfo.InvariantCulture); }
+            catch { return fallback; }
+        }
+
+        public string Accent()
+        {
+            var t = _d.TryGetValue("theme", out var v) ? v as Dictionary<string, object> : null;
+            if (t != null && t.TryGetValue("accent", out var a) && a is string s && s.Length > 0) return s;
+            return "lime";
+        }
+
+        public void Set(string key, object value)
+        {
+            _d[key] = value;
+            Save();
+        }
+
+        private void Save()
+        {
+            try
+            {
+                string tmp = _path + ".tmp";
+                File.WriteAllText(tmp, _js.Serialize(_d));
+                // Replace is atomic where supported; fall back for first write
+                // or across a filesystem that will not do it.
+                if (File.Exists(_path)) File.Replace(tmp, _path, null);
+                else File.Move(tmp, _path);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("settings save failed: " + e.Message);
+            }
+        }
+    }
+}

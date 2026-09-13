@@ -23,6 +23,8 @@ namespace MantaMonitor
         private static bool _screenshot;
         private static bool _sim;
         private static MantaLink _link;
+        private static Settings _settings;
+        private static System.Windows.Forms.Timer _sampleTimer;
 
         [STAThread]
         private static void Main(string[] args)
@@ -105,11 +107,13 @@ namespace MantaMonitor
                     _hw.Open();
                 }
 
+                _settings = new Settings();
+
                 _link = new MantaLink(() =>
                 {
                     _bridge?.Emit("link", _link.Status());
                     RefreshTrayIcon();
-                });
+                }, _settings.Get<int>("mantaVid", 0x0079), _settings.Get<int>("mantaPid", 0x198C));
 
                 _bridge = new Bridge();
                 _panel = new PanelForm();
@@ -117,22 +121,41 @@ namespace MantaMonitor
                 _bridge.OnInit = BuildInit;
                 _bridge.OnSet = (k, v) =>
                 {
+                    Log.Info("IPC set: " + k + " = " + v);
                     switch (k)
                     {
                         case "send":
+                            _settings.Set("send", Convert.ToBoolean(v));
                             _link.SetArmed(Convert.ToBoolean(v));
                             break;
+                        case "pollMs":
+                            var ms = Math.Max(250, Math.Min(5000, Convert.ToInt32(v)));
+                            _settings.Set("pollMs", ms);
+                            if (_sampleTimer != null) _sampleTimer.Interval = ms;
+                            break;
+                        case "theme":
+                            _settings.Set("theme", v);
+                            RefreshTrayIcon();
+                            break;
+                        case "mode":
+                            _settings.Set("mode", Convert.ToString(v));
+                            break;
+                        case "launchAtLogin":
+                            var on = Convert.ToBoolean(v);
+                            Shell.SetLaunchAtLogin(on);
+                            _settings.Set("launchAtLogin", on);
+                            break;
                         default:
-                            Log.Info("set " + k + " = " + v + " (not persisted yet)");
+                            Log.Info("set " + k + " = " + v + " (ignored)");
                             break;
                     }
-                    return null;
+                    return _settings.All();
                 };
                 _bridge.OnResize = h => _panel.SetContentHeight(h);
 
                 _tray = new NotifyIcon
                 {
-                    Icon = TrayIcon.Render(TrayHist, "lime", false, false),
+                    Icon = TrayIcon.Render(TrayHist, _settings.Accent(), false, false),
                     Text = "Manta Monitor",
                     Visible = true,
                 };
@@ -163,10 +186,15 @@ namespace MantaMonitor
                 await _panel.InitAsync(uiRoot, _bridge);
                 Log.Info("webview ready");
 
-                var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+                var timer = new System.Windows.Forms.Timer { Interval = _settings.Get<int>("pollMs", 1000) };
+                _sampleTimer = timer;
                 timer.Tick += (s, e) => Tick();
                 timer.Start();
                 Tick();
+
+                // Restore the armed state so the link survives a restart.
+                Log.Info("boot send=" + _settings.Get<bool>("send", false));
+                if (!_sim && _settings.Get<bool>("send", false)) _link.SetArmed(true);
 
                 if (_screenshot) await ScreenshotRunAsync();
             }
@@ -259,7 +287,7 @@ namespace MantaMonitor
         private static void RefreshTrayIcon()
         {
             if (_tray == null) return;
-            _tray.Icon = TrayIcon.Render(TrayHist, "lime",
+            _tray.Icon = TrayIcon.Render(TrayHist, _settings != null ? _settings.Accent() : "lime",
                 _link != null && _link.Armed,
                 _link != null && _link.DeviceCount > 0);
         }
@@ -281,26 +309,24 @@ namespace MantaMonitor
 
         private static object BuildInit() => new
         {
-            settings = new
-            {
-                mode = "compact",
-                pollMs = 1000,
-                send = false,
-                theme = new { @base = "oceanic", accent = "lime" },
-                launchAtLogin = false,
-            },
+            settings = _settings.All(),
             simulated = _hw == null,
             platform = "win32",
             link = _link != null ? _link.Status() : (object)new { armed = false, connected = false, count = 0, hid = true },
-            launchAtLogin = false,
+            launchAtLogin = Shell.GetLaunchAtLogin(),
             latest = _latest ?? (_hw != null ? _hw.Snapshot() : MockSensors.Next()),
         };
 
         private static void TogglePanel()
         {
             if (_panel.Visible) { _panel.Hide(); return; }
-            var screen = Screen.FromPoint(Cursor.Position);
-            var tray = new Rectangle(Cursor.Position.X - 12, screen.WorkingArea.Bottom, 24, 24);
+            // Real icon rectangle where the shell gives us one. The cursor is
+            // correct only when the user clicked the icon - not for the context
+            // menu, a second instance, or keyboard activation.
+            var anchor = Shell.TrayIconBounds(_tray)
+                         ?? new Rectangle(Cursor.Position.X - 12, Cursor.Position.Y - 12, 24, 24);
+            var screen = Screen.FromRectangle(anchor);
+            var tray = anchor;
             _panel.PlaceNear(tray, screen.WorkingArea);
             _panel.Show();
             _panel.Activate();
