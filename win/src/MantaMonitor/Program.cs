@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using MantaMonitor.Sensors;
 
 namespace MantaMonitor
 {
@@ -17,12 +18,32 @@ namespace MantaMonitor
         private static readonly System.Collections.Generic.List<double> TrayHist =
             new System.Collections.Generic.List<double>();
 
+        private static HardwareMonitor _hw;
+        private static object _latest;
         private static bool _screenshot;
+        private static bool _sim;
 
         [STAThread]
         private static void Main(string[] args)
         {
             _screenshot = args.Contains("--screenshot");
+            _sim = args.Contains("--sim");
+
+            if (args.Contains("--sensors"))
+            {
+                var hw = new HardwareMonitor();
+                hw.Open();
+                System.Threading.Thread.Sleep(1200);   // let rate sensors settle
+                hw.Snapshot();
+                // A WinExe has no reliable stdout, so write the dump to a
+                // file next to the exe. Doubles as a support artefact.
+                var dumpPath = System.IO.Path.Combine(
+                    System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "sensors.txt");
+                System.IO.File.WriteAllText(dumpPath, hw.Dump());
+                Console.WriteLine(dumpPath);
+                hw.Dispose();
+                return;
+            }
 
             using (var mutex = new Mutex(true, "Genki.MantaMonitor.SingleInstance", out bool first))
             {
@@ -31,6 +52,12 @@ namespace MantaMonitor
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Init();
+
+                if (!_sim)
+                {
+                    _hw = new HardwareMonitor();
+                    _hw.Open();
+                }
 
                 _bridge = new Bridge();
                 _panel = new PanelForm();
@@ -50,6 +77,7 @@ namespace MantaMonitor
                 menu.Items.Add("Open panel", null, (s, e) => TogglePanel());
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Quit Manta Monitor", null, (s, e) => { _tray.Visible = false; Application.Exit(); });
+                Application.ApplicationExit += (s, e) => _hw?.Dispose();
                 _tray.ContextMenuStrip = menu;
 
                 string uiRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui");
@@ -90,11 +118,50 @@ namespace MantaMonitor
 
         private static void Tick()
         {
-            var snap = MockSensors.Next();
-            TrayHist.Add(MockSensors.LastCpu);
+            object snap = null;
+            double cpuLoad = 0;
+
+            if (_hw != null)
+            {
+                snap = _hw.Snapshot();
+                cpuLoad = ReadCpuLoad(snap);
+            }
+            if (snap == null)
+            {
+                snap = MockSensors.Next();
+                cpuLoad = MockSensors.LastCpu;
+            }
+
+            _latest = snap;
+            TrayHist.Add(cpuLoad);
             while (TrayHist.Count > 8) TrayHist.RemoveAt(0);
             _tray.Icon = TrayIcon.Render(TrayHist, "lime", false, false);
+            _tray.Text = TrayTooltip(snap);
             _bridge.Emit("sample", snap);
+        }
+
+        /// <summary>cpu.load off an anonymous type, without dragging in dynamic.</summary>
+        private static double ReadCpuLoad(object snap)
+        {
+            if (snap == null) return 0;
+            var cpu = snap.GetType().GetProperty("cpu")?.GetValue(snap);
+            var load = cpu?.GetType().GetProperty("load")?.GetValue(cpu) as double?;
+            return load ?? 0;
+        }
+
+        private static string TrayTooltip(object snap)
+        {
+            try
+            {
+                var cpu = snap.GetType().GetProperty("cpu")?.GetValue(snap);
+                var temp = cpu?.GetType().GetProperty("temp")?.GetValue(cpu) as double?;
+                var load = cpu?.GetType().GetProperty("load")?.GetValue(cpu) as double?;
+                // NotifyIcon.Text is capped at 63 characters.
+                return "Manta Monitor  CPU " +
+                       (load.HasValue ? Math.Round(load.Value) + "%" : "--") + "  " +
+                       (temp.HasValue ? Math.Round(temp.Value) + "°C" : "-- (no driver)");
+            }
+            catch { return "Manta Monitor"; }
         }
 
         private static object BuildInit() => new
@@ -107,11 +174,11 @@ namespace MantaMonitor
                 theme = new { @base = "oceanic", accent = "lime" },
                 launchAtLogin = false,
             },
-            simulated = true,
+            simulated = _hw == null,
             platform = "win32",
             link = new { armed = false, connected = false, count = 0, hid = true },
             launchAtLogin = false,
-            latest = MockSensors.Next(),
+            latest = _latest ?? (_hw != null ? _hw.Snapshot() : MockSensors.Next()),
         };
 
         private static void TogglePanel()

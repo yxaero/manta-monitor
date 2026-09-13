@@ -32,6 +32,23 @@
     </PackageReference>
 
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+
+    <!-- Same version as the LibreHardwareMonitor that used to be bundled and
+         spawned as a GUI app, so sensor behaviour is unchanged - but loaded
+         IN-PROCESS as a library. That deletes the second tray icon, the
+         unauthenticated :8085 web server, the config rewriting, the elevated
+         orphan that outlived the app, and ~10 MB of payload.
+
+         Note the PawnIO kernel-driver INSTALLER is embedded in
+         LibreHardwareMonitor.exe, not in this library - the library carries
+         only the sensor modules. So referencing it cannot install a driver
+         behind the user's back; it simply reports no CPU temperature when the
+         driver is absent. That is what makes "unprivileged by default" honest. -->
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+
+    <!-- Manta HID link. Already a LibreHardwareMonitor dependency, so this is
+         not a new third party. -->
+    <PackageReference Include="HidSharp" Version="2.6.4" />
   </ItemGroup>
 
   <ItemGroup>

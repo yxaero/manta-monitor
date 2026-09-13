@@ -51,7 +51,7 @@ namespace MantaMonitor
         /// is what the layout actually used, so it is the only safe source.
         /// </summary>
         private double _scale = 1.0;
-        private double Scale => _scale;
+        private double CssScale => _scale;
 
         private int Px(int css) => (int)Math.Round(css * _scale);
 
@@ -153,7 +153,7 @@ namespace MantaMonitor
             _notchX = Math.Max(Px(SideMargin + 20), Math.Min(Width - Px(SideMargin + 20), cx - x));
             ApplyRegion();
             Post("{\"event\":\"placement\",\"payload\":{\"notch\":\"" + (_notchTop ? "top" : "bottom") +
-                 "\",\"notchX\":" + (int)Math.Round(_notchX / Scale) + "}}");
+                 "\",\"notchX\":" + (int)Math.Round(_notchX / CssScale) + "}}");
         }
 
         /// <summary>
