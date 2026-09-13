@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  protocol:
+    name: SYSMON protocol conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'   # matches SteamOS
+
+      # No npm ci: the conformance runner imports src/manta-link.js, whose only
+      # dependency (node-hid) is loaded in a try/catch and is not needed to
+      # encode a frame. Keeps this job fast and platform-independent.
+      - name: Windows encoder vs golden vectors
+        run: node scripts/check-protocol.js
+
+      - name: Steam Deck encoder vs golden vectors
+        run: python3 deck/manta-link/test_protocol.py
+
+      # Both encoders must agree with protocol/test-vectors.json. This is the
+      # mechanism that stops two implementations in two languages drifting -
+      # it already caught Python's banker's rounding sending a different byte
+      # than JavaScript for the same reading on every .5 boundary.
+
+  lint:
+    name: Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: JavaScript
+        run: |
+          for f in $(git ls-files 'src/**/*.js' 'scripts/*.js'); do
+            node --check "$f" || exit 1
+          done
+
+      - name: Python
+        run: python3 -m py_compile deck/manta-link/main.py deck/manta-link/test_protocol.py
+
+      - name: Shell
+        run: bash -n deck/probe.sh
+
+      - name: JSON
+        run: |
+          for f in $(git ls-files '*.json' | grep -v package-lock); do
+            python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f" || exit 1
+          done
+
+  hygiene:
+    name: Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A generated service registration embedding an absolute developer path
+      # was committed once and registered a LocalSystem service running a
+      # script out of a user-writable directory. Never again.
+      - name: No absolute developer paths
+        run: |
+          # Separator-agnostic on purpose: '.' matches either backslash or
+          # forward slash, which covers both spellings and sidesteps shell/YAML
+          # backslash escaping - where a mis-escaped pattern silently matches
+          # nothing, so the check passes forever while testing precisely that.
+          PAT='[A-Za-z]:.Users.[A-Za-z0-9_.-]+'
+
+          # Self-test first: prove the pattern still fires on a known-bad
+          # string, so this guard cannot rot into a no-op.
+          printf 'X C:\Users\someone\project\n' > /tmp/pat-selftest
+          if ! grep -qE "$PAT" /tmp/pat-selftest; then
+            echo "::error::hygiene pattern is broken - it no longer matches a known-bad path"
+            exit 1
+          fi
+
+          if git grep -nEI "$PAT" -- . ':!*.md' ':!.github'; then
+            echo "::error::absolute user path committed"
+            exit 1
+          fi
+
+      - name: No generated service state
+        run: |
+          if git ls-files | grep -E 'service/bin/.*\.(xml|log)$'; then
+            echo "::error::generated service registration or log committed"
+            exit 1
+          fi
+
+      - name: Required licence files present
+        run: test -f LICENSE && test -f THIRD-PARTY-NOTICES.md
