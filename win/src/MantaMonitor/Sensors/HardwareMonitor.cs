@@ -292,7 +292,10 @@ namespace MantaMonitor.Sensors
             LastTelemetry = new Telemetry
             {
                 CpuLoad = Val(cpu, SensorType.Load, "CPU Total"),
-                GpuLoad = ValNz(gpu, SensorType.Load, "GPU Core", "D3D 3D"),
+                // Val, NOT ValNz: an idle GPU genuinely reads 0%, and ValNz would
+                // turn that into "no data" - the pad would show a dash mid-game
+                // whenever the GPU briefly idled.
+                GpuLoad = Val(gpu, SensorType.Load, "GPU Core", "D3D 3D"),
                 RamPct  = SysmonEncoder.Pct(memUsed, memUsed + memAvail),
                 VramPct = SysmonEncoder.Pct(vramUsed, vramTotal),
                 CpuTemp = ValNz(cpu, SensorType.Temperature, "Core (Tctl/Tdie)", "CPU Package", "Core Average"),
@@ -315,7 +318,7 @@ namespace MantaMonitor.Sensors
                 host = new
                 {
                     name = Environment.MachineName,
-                    uptime = Environment.TickCount / 1000.0,
+                    uptime = Native.UptimeSeconds(),
                     cpuName = _cpuName,
                     gpuName = _gpuName,
                     memLine = _memLine,

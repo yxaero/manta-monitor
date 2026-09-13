@@ -121,7 +121,7 @@ namespace MantaMonitor
         {
             try
             {
-                var psi = new ProcessStartInfo(Application.ExecutablePath)
+                var psi = new ProcessStartInfo(Application.ExecutablePath, "--replacing")
                 {
                     UseShellExecute = true,
                     Verb = "runas",              // triggers the UAC prompt

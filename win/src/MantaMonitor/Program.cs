@@ -93,8 +93,20 @@ namespace MantaMonitor
                 return;
             }
 
+            // --replacing marks the elevated copy launched by SensorAccess. The
+            // outgoing instance is still shutting down at that moment, so a
+            // plain "already running, exit" check would have the user accept a
+            // UAC prompt and then watch nothing happen.
+            bool replacing = args.Contains("--replacing");
             using (var mutex = new Mutex(true, "Genki.MantaMonitor.SingleInstance", out bool first))
             {
+                if (!first && replacing)
+                {
+                    Log.Init();
+                    Log.Info("replacing the running instance - waiting for it to exit");
+                    first = mutex.WaitOne(TimeSpan.FromSeconds(15));
+                    if (!first) Log.Warn("previous instance did not exit within 15s");
+                }
                 if (!first) return;
 
                 Application.EnableVisualStyles();
@@ -185,10 +197,23 @@ namespace MantaMonitor
                 Log.Info("ui root: " + uiRoot + " exists=" + Directory.Exists(uiRoot));
                 Log.Info("panel dpi=" + _panel.DeviceDpi + " size=" + _panel.Width + "x" + _panel.Height);
 
-                _panel.Shown += async (s, e) => await StartAsync(uiRoot);
                 _panel.Deactivated2 += () => { if (!_screenshot) _panel.Hide(); };
 
+                // Realize the window handle WITHOUT showing the panel. WebView2
+                // needs a handle to initialise, and - the bug this replaces -
+                // startup was hanging off _panel.Shown, which only fired in
+                // screenshot mode. In normal use the sampling timer never
+                // started, the tray icon never updated, and an armed link never
+                // sent a frame: the app did nothing until the panel was first
+                // opened by hand.
+                _panel.CreateControl();
+                var _h = _panel.Handle;
+
                 if (_screenshot) { _panel.Location = new Point(60, 60); _panel.Show(); }
+
+                // Queued so it runs once the message loop is pumping, which the
+                // async continuations inside StartAsync need.
+                _panel.BeginInvoke((Action)(async () => await StartAsync(uiRoot)));
                 Application.Run();
             }
         }
@@ -267,6 +292,7 @@ namespace MantaMonitor
 
         private static void Tick()
         {
+            var __sw = System.Diagnostics.Stopwatch.StartNew();
             object snap = null;
             double cpuLoad = 0;
 
@@ -288,6 +314,8 @@ namespace MantaMonitor
             _tray.Text = TrayTooltip(snap);
             if (_link != null && _hw != null) _link.Update(_hw.LastTelemetry);
             _bridge.Emit("sample", snap);
+            if (__sw.ElapsedMilliseconds > 120)
+                Log.Warn("slow tick: " + __sw.ElapsedMilliseconds + " ms on the UI thread");
         }
 
         /// <summary>cpu.load off an anonymous type, without dragging in dynamic.</summary>
@@ -314,9 +342,14 @@ namespace MantaMonitor
         private static void RefreshTrayIcon()
         {
             if (_tray == null) return;
+            var old = _tray.Icon;
             _tray.Icon = TrayIcon.Render(TrayHist, _settings != null ? _settings.Accent() : "lime",
                 _link != null && _link.Armed,
                 _link != null && _link.DeviceCount > 0);
+            // Icon.Clone() yields a finalizable native handle. GC does keep up
+            // at 1 Hz - measured, GDI count stayed flat - but relying on a
+            // finalizer for a handle we replace every second is needless.
+            try { if (old != null) old.Dispose(); } catch { }
         }
 
         private static string TrayTooltip(object snap)
