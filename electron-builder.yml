@@ -1,0 +1,86 @@
+# Packaging for Manta Monitor.
+#
+# The load-bearing part of this file is extraResources. Everything listed there
+# is a file that ANOTHER process must open - LibreHardwareMonitor.exe is spawned,
+# the .ps1 scripts are read by powershell.exe - and none of them can live inside
+# app.asar, which only Node's fs layer understands. src/paths.js resolves them
+# via process.resourcesPath; nothing may resolve them via __dirname.
+
+appId: com.genki.mantamonitor        # NEVER change - the NSIS upgrade GUID derives from it
+productName: Manta Monitor
+copyright: © 2026 Genki
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - "src/**/*"
+  - "ui/**/*"
+  - "protocol/*.json"                # device table + field table are read at runtime
+  - "package.json"
+  - "!**/*.{md,map,ts,tsx}"
+  - "!**/__pycache__/**"
+
+asarUnpack:
+  - "**/*.node"                      # native addons cannot be dlopen'd from inside an asar
+
+extraResources:
+  - from: lhm
+    to: lhm
+    filter: ["**/*", "!*.xml", "!*.log"]   # never ship generated state
+  - from: scripts
+    to: scripts
+    filter: ["*.ps1"]
+  - from: service
+    to: service
+    filter: ["**/*", "!bin/*.xml", "!bin/*.log"]
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  # icon: build/icon.ico             # TODO(launch-blocker): no .ico exists yet.
+                                     # ui/assets/manta-logo.png is a 78x12 wordmark
+                                     # and is unusable as an app icon. Needs a real
+                                     # multi-resolution set (16/20/24/32/48/64/128/256)
+                                     # with the small sizes hand-tuned, not downscaled.
+                                     # Until then builds use the default Electron icon.
+  publisherName: ["Genki"]           # MUST match the signing certificate CN exactly
+  # signing: configure once the certificate lands. Sign the app, the installer,
+  # the uninstaller, and HID.node under app.asar.unpacked.
+
+nsis:
+  oneClick: false
+  perMachine: true                   # MANDATORY, not a preference: privileged payloads
+                                     # must not sit in a user-writable directory. A
+                                     # SYSTEM service pointed at %USERPROFILE% is exactly
+                                     # the escalation this project already shipped once.
+  allowElevation: true
+  allowToChangeInstallationDirectory: false
+  runAfterFinish: true
+  differentialPackage: true
+  deleteAppDataOnUninstall: false    # keep logs unless the user opts out - support needs them
+  include: build/installer.nsh
+
+# Electron fuses - free hardening, and runAsNode:false also removes the
+# ELECTRON_RUN_AS_NODE footgun the README currently documents as a workaround.
+electronFuses:
+  runAsNode: false
+  enableNodeCliInspectArguments: false
+  enableNodeOptionsEnvironmentVariable: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+
+mac:
+  # Not a launch target. Kept so the config does not have to be invented later.
+  # Needs: universal build, Developer ID, hardened runtime, notarization,
+  # entitlements, .icns, LSUIElement, and the Swift helper signed as a nested
+  # Mach-O. See the plan's Track M.
+  category: public.app-category.utilities
+  target: [{ target: dmg, arch: [universal] }]
+  hardenedRuntime: true
+  minimumSystemVersion: "12.0"       # must match native/mac-sensors/Package.swift
+  extendInfo:
+    LSUIElement: 1                   # menu-bar-only; avoids the dock-icon flash
+                                     # that app.dock.hide() at runtime cannot prevent

@@ -21,9 +21,15 @@ hwmon path, RAPL node and hidraw write below is an assumption until the probe
 says otherwise. Run it before writing any more Deck code.
 
 ```powershell
-ssh deck@<ip> 'bash -s' < deck/probe.sh              # inventory
-ssh deck@<ip> 'bash -s -- --send' < deck/probe.sh    # + the transport test
+scp deck\probe.sh deck@<ip>:/tmp/probe.sh
+ssh -t deck@<ip> "bash /tmp/probe.sh"              # inventory
+ssh -t deck@<ip> "bash /tmp/probe.sh --send"       # + the transport test
 ```
+
+> Copy the file rather than piping it. PowerShell has no `<` input
+> redirection, and piping the script into `bash -s` hands stdin to bash — so
+> `sudo` inside the `--send` path has nothing to prompt on and dies with
+> *"no tty present"*. `ssh -t` allocates the TTY sudo needs.
 
 ### The decisive question: can we write to the pad at all?
 

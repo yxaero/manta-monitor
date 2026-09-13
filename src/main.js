@@ -3,6 +3,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require
 const path = require('path');
 const fs = require('fs');
 const { Settings } = require('./settings');
+const paths = require('./paths');
 const { createProvider } = require('./sensors');
 const { MantaLink } = require('./manta-link');
 const { FpsClient } = require('./fps-client');
@@ -177,7 +178,7 @@ ipcMain.handle('set', (_e, key, value) => {
     case 'installFps': {
       if (process.platform !== 'win32') break;   // service is the Windows FPS path only
       // one-time elevated install of the FPS service (UAC prompt)
-      const script = path.join(__dirname, '..', 'scripts', 'install-fps-service.ps1');
+      const script = paths.script('install-fps-service.ps1');
       spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script],
         { detached: true, stdio: 'ignore' }).unref();
       break;

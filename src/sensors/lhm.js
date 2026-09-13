@@ -5,10 +5,11 @@
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const paths = require('../paths');
 const http = require('http');
 
 const PORT = 8085;
-const LHM_DIR = path.join(__dirname, '..', '..', 'lhm');
+const LHM_DIR = paths.lhmDir;   // resolved via src/paths.js - NOT __dirname (asar)
 const LHM_EXE = path.join(LHM_DIR, 'LibreHardwareMonitor.exe');
 
 function fetchJson(url, timeoutMs = 1500) {

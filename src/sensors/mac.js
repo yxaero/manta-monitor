@@ -11,6 +11,7 @@
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const paths = require('../paths');
 const { spawn } = require('child_process');
 const si = require('systeminformation');
 
@@ -18,14 +19,7 @@ const GB = 1024 ** 3;
 const round1 = v => (v === null || v === undefined || Number.isNaN(v) ? null : Math.round(v * 10) / 10);
 const STALE_MS = 5000;
 
-const HELPER_CANDIDATES = [
-  process.env.MANTA_MAC_HELPER,
-  // universal build (swift build --arch arm64 --arch x86_64) lands here...
-  path.join(__dirname, '..', '..', 'native', 'mac-sensors', '.build', 'apple', 'Products', 'Release', 'manta-sensors'),
-  // ...single-arch dev build here
-  path.join(__dirname, '..', '..', 'native', 'mac-sensors', '.build', 'release', 'manta-sensors'),
-  path.join(process.resourcesPath || '', 'manta-sensors'),
-].filter(Boolean);
+const HELPER_CANDIDATES = paths.macHelperCandidates;   // see src/paths.js
 
 const HELPER_RETRY_MS = 5000;
 const HELPER_FATAL_RETRY_MS = 60000;   // spawn failures are usually permanent; back off hard
