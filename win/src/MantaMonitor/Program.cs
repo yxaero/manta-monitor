@@ -109,12 +109,54 @@ namespace MantaMonitor
             catch (Exception ex)
             {
                 Log.Error("startup failed: " + ex);
-                MessageBox.Show("Manta Monitor could not start its panel.\n\n" + ex.Message +
-                                "\n\nLog: " + (Log.Path ?? "(none)"),
-                                "Manta Monitor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                // The single most likely failure on someone else's machine.
+                // WebView2 ships with Windows 11 and reached most Windows 10
+                // boxes via Windows Update, but "most" is not "all", and a raw
+                // COM HRESULT here would be unactionable.
+                if (IsWebView2Missing(ex))
+                {
+                    var r = MessageBox.Show(
+                        "Manta Monitor needs the Microsoft Edge WebView2 runtime, which is not installed on this PC." + Environment.NewLine + Environment.NewLine +
+                        "It is a free Microsoft component, already present on Windows 11 and most Windows 10 machines." + Environment.NewLine + Environment.NewLine +
+                        "Open the download page now?",
+                        "Manta Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r == DialogResult.Yes)
+                    {
+                        try { System.Diagnostics.Process.Start("https://go.microsoft.com/fwlink/p/?LinkId=2124703"); }
+                        catch (Exception e2) { Log.Warn("could not open download page: " + e2.Message); }
+                    }
+                }
+                else
+                {
+                    MessageBox.Show("Manta Monitor could not start its panel." + Environment.NewLine + Environment.NewLine + ex.Message +
+                                    Environment.NewLine + Environment.NewLine + "Log: " + (Log.Path ?? "(none)"),
+                                    "Manta Monitor", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
                 Application.Exit();
             }
         }
+
+        /// <summary>
+        /// Is this failure "the WebView2 runtime is not installed"? The SDK
+        /// surfaces it as WebView2RuntimeNotFoundException, but that type is not
+        /// present in every SDK version, so match defensively by name and
+        /// HRESULT rather than catching a type that may not exist.
+        /// </summary>
+        private static bool IsWebView2Missing(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                if (e.GetType().Name.IndexOf("WebView2RuntimeNotFound", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+                var com = e as System.Runtime.InteropServices.COMException;
+                if (com != null && (uint)com.HResult == 0x80070002) return true;
+                if (e.Message.IndexOf("WebView2", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    e.Message.IndexOf("not", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
 
         private static void Tick()
         {

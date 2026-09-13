@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 using LibreHardwareMonitor.Hardware;
 
 namespace MantaMonitor.Sensors
@@ -28,6 +29,7 @@ namespace MantaMonitor.Sensors
         private string _cpuName, _gpuName, _memLine;
         private int _threadCount;
         private bool _opened;
+        private bool _loggedShape;
 
         public bool MsrAvailable { get; private set; }
         public string LastError { get; private set; }
@@ -73,6 +75,12 @@ namespace MantaMonitor.Sensors
                          " threads=" + _threadCount + " msr=" + MsrAvailable);
                 if (!_computer.Hardware.Any(h => h.HardwareType == HardwareType.Storage))
                     Log.Info("no storage nodes - drive temps and SMART need elevation");
+                var pick = PickGpu();
+                var allGpus = _computer.Hardware.Where(h => h.HardwareType == HardwareType.GpuNvidia ||
+                    h.HardwareType == HardwareType.GpuAmd || h.HardwareType == HardwareType.GpuIntel).ToList();
+                if (allGpus.Count > 1)
+                    Log.Info("multi-GPU: " + allGpus.Count + " adapters, picked " + pick?.Name +
+                             " (vram " + (Val(pick, SensorType.SmallData, "GPU Memory Total") ?? 0) + " MB)");
                 foreach (var h in _computer.Hardware)
                     Log.Info("  " + h.HardwareType + ": " + h.Name + " (" + h.Sensors.Count() + " sensors)");
             }
@@ -90,15 +98,23 @@ namespace MantaMonitor.Sensors
             _threadCount = Environment.ProcessorCount;
             _gpuName = PickGpu()?.Name;
 
-            var mem = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Memory);
+            var mem = PhysicalMemory();
             var total = Val(mem, SensorType.Data, "Memory Used") + Val(mem, SensorType.Data, "Memory Available");
             if (total.HasValue && total.Value > 0) _memLine = Math.Round(total.Value) + " GB";
         }
 
         /// <summary>
-        /// Discrete GPU wins over integrated. This is the fix for the
-        /// regex-on-an-icon-filename heuristic the old provider used, which had
-        /// never executed on a machine with a discrete card.
+        /// Pick the GPU the user means: the one with the most dedicated VRAM.
+        ///
+        /// Vendor order alone is not enough. It works when the vendors differ
+        /// (RTX 3090 + Radeon iGPU) but fails on the very common Ryzen APU plus
+        /// Radeon dGPU, where BOTH enumerate as GpuAmd - and on Arc plus Intel
+        /// iGPU, where both are GpuIntel. Whichever happened to enumerate first
+        /// would win, which could be the integrated one.
+        ///
+        /// Dedicated VRAM separates them reliably: on this machine the AMD
+        /// integrated GPU reports no VRAM sensors at all, while the RTX 3090
+        /// reports 24 GB. Vendor order is kept only as a tie-break.
         /// </summary>
         private IHardware PickGpu()
         {
@@ -107,11 +123,27 @@ namespace MantaMonitor.Sensors
                 h.HardwareType == HardwareType.GpuAmd ||
                 h.HardwareType == HardwareType.GpuIntel).ToList();
             if (gpus.Count == 0) return null;
+            if (gpus.Count == 1) return gpus[0];
 
-            return gpus.FirstOrDefault(h => h.HardwareType == HardwareType.GpuNvidia)
-                ?? gpus.FirstOrDefault(h => h.HardwareType == HardwareType.GpuAmd)
-                ?? gpus[0];
+            int Rank(IHardware h) =>
+                h.HardwareType == HardwareType.GpuNvidia ? 3 :
+                h.HardwareType == HardwareType.GpuAmd ? 2 : 1;
+
+            return gpus
+                .OrderByDescending(h => Val(h, SensorType.SmallData, "GPU Memory Total") ?? 0)
+                .ThenByDescending(Rank)
+                .First();
         }
+
+        /// <summary>Physical RAM node, as opposed to the Virtual Memory node.</summary>
+        private IHardware PhysicalMemory() => _computer.Hardware.FirstOrDefault(h =>
+            h.HardwareType == HardwareType.Memory &&
+            h.Name.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) < 0);
+
+        /// <summary>Virtual memory / page file node.</summary>
+        private IHardware VirtualMemory() => _computer.Hardware.FirstOrDefault(h =>
+            h.HardwareType == HardwareType.Memory &&
+            h.Name.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) >= 0);
 
         private static double? Val(IHardware hw, SensorType type, params string[] nameContains)
         {
@@ -154,6 +186,35 @@ namespace MantaMonitor.Sensors
             return null;
         }
 
+        private static readonly Regex CoreLoadName =
+            new Regex(@"Core #\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Drop adapters that are not the machine's real link.
+        ///
+        /// This box reports six: Ethernet, Wi-Fi, Bluetooth, a Hyper-V virtual
+        /// switch and two "Local Area Connection*" pseudo-adapters. Picking by
+        /// throughput alone lets a VPN or virtual switch win and show traffic
+        /// that is really just loopback through the host.
+        ///
+        /// LIMITATION, and it is a real one: these are English substrings, and
+        /// Windows localises adapter names. On a German or Chinese install some
+        /// of these will not match. LibreHardwareMonitorLib does not expose the
+        /// virtual/physical flag that would make this robust, so a proper fix
+        /// means reading it from the OS separately.
+        /// </summary>
+        private static bool IsVirtualAdapter(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return true;
+            string[] bad = { "Loopback", "vEthernet", "Hyper-V", "Virtual", "VMware",
+                             "VirtualBox", "TAP-", "TAP ", "Bluetooth", "Local Area Connection*",
+                             "WAN Miniport", "Teredo", "isatap", "Npcap", "WireGuard", "ZeroTier" };
+            foreach (var b in bad)
+                if (name.IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+
         private static double? R1(double? v) => v.HasValue ? (double?)Math.Round(v.Value, 1) : null;
         private static double? R2(double? v) => v.HasValue ? (double?)Math.Round(v.Value, 2) : null;
 
@@ -165,22 +226,29 @@ namespace MantaMonitor.Sensors
 
             var cpu = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
             var gpu = PickGpu();
-            var mem = _computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Memory);
+            var mem = PhysicalMemory();
+            var vmem = VirtualMemory();
 
             // Per-thread load feeds the 16-bar wall. Exclude the Total so it
             // does not become a bar of its own.
+            // Per-thread load feeds the bar wall. Match "Core #<n>" strictly:
+            // a plain "contains Core" test also swallowed "CPU Core Max", an
+            // across-cores peak, which then rendered as the tallest bar in the
+            // wall and made the machine look permanently pegged.
             var threads = cpu == null ? new int[0] : cpu.Sensors
                 .Where(s => s.SensorType == SensorType.Load && s.Value.HasValue &&
-                            s.Name.IndexOf("Total", StringComparison.OrdinalIgnoreCase) < 0 &&
-                            s.Name.IndexOf("Core", StringComparison.OrdinalIgnoreCase) >= 0)
+                            CoreLoadName.IsMatch(s.Name))
                 .OrderBy(s => s.Index)
                 .Select(s => (int)Math.Round(s.Value.Value))
                 .ToArray();
 
             double? memUsed = Val(mem, SensorType.Data, "Memory Used");
             double? memAvail = Val(mem, SensorType.Data, "Memory Available");
-            double? swapUsed = Val(mem, SensorType.Data, "Virtual Memory Used");
-            double? swapAvail = Val(mem, SensorType.Data, "Virtual Memory Available");
+            // Swap comes from the Virtual Memory node, whose sensors are ALSO
+            // called "Memory Used"/"Memory Available" - which is why taking the
+            // first Memory node reported 68.3 of 183 GB on a 64 GB machine.
+            double? swapUsed = Val(vmem, SensorType.Data, "Memory Used");
+            double? swapAvail = Val(vmem, SensorType.Data, "Memory Available");
 
             double? vramUsed = Val(gpu, SensorType.SmallData, "GPU Memory Used", "D3D Dedicated Memory Used");
             double? vramTotal = Val(gpu, SensorType.SmallData, "GPU Memory Total");
@@ -203,7 +271,7 @@ namespace MantaMonitor.Sensors
 
             var net = _computer.Hardware
                 .Where(h => h.HardwareType == HardwareType.Network)
-                .Where(h => h.Name.IndexOf("Loopback", StringComparison.OrdinalIgnoreCase) < 0)
+                .Where(h => !IsVirtualAdapter(h.Name))
                 .Select(h => new
                 {
                     name = h.Name,
@@ -215,6 +283,14 @@ namespace MantaMonitor.Sensors
                 .OrderByDescending(n => n.down + n.up)
                 .Select(n => (object)n)
                 .ToArray();
+
+            if (!_loggedShape)
+            {
+                _loggedShape = true;
+                Log.Info("snapshot shape: threads=" + threads.Length + " disks=" + disks.Length +
+                         " nets=" + net.Length + " physRam=" + (memUsed + memAvail) +
+                         " swap=" + (swapUsed + swapAvail));
+            }
 
             return new
             {
