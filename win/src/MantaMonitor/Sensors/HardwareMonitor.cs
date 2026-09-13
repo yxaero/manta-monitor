@@ -34,6 +34,9 @@ namespace MantaMonitor.Sensors
         public bool MsrAvailable { get; private set; }
         public string LastError { get; private set; }
 
+        /// <summary>The seven values the pad displays, from the last snapshot.</summary>
+        public Telemetry LastTelemetry { get; private set; }
+
         public HardwareMonitor()
         {
             _computer = new Computer
@@ -283,6 +286,19 @@ namespace MantaMonitor.Sensors
                 .OrderByDescending(n => n.down + n.up)
                 .Select(n => (object)n)
                 .ToArray();
+
+            // Keep the wire values beside the snapshot so MantaLink never has
+            // to reflect over an anonymous type.
+            LastTelemetry = new Telemetry
+            {
+                CpuLoad = Val(cpu, SensorType.Load, "CPU Total"),
+                GpuLoad = ValNz(gpu, SensorType.Load, "GPU Core", "D3D 3D"),
+                RamPct  = SysmonEncoder.Pct(memUsed, memUsed + memAvail),
+                VramPct = SysmonEncoder.Pct(vramUsed, vramTotal),
+                CpuTemp = ValNz(cpu, SensorType.Temperature, "Core (Tctl/Tdie)", "CPU Package", "Core Average"),
+                GpuTemp = ValNz(gpu, SensorType.Temperature, "GPU Core"),
+                Fps     = null,   // no capture backend in the portable build
+            };
 
             if (!_loggedShape)
             {

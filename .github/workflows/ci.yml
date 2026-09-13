@@ -35,6 +35,31 @@ jobs:
       # it already caught Python's banker's rounding sending a different byte
       # than JavaScript for the same reading on every .5 boundary.
 
+  windows-host:
+    name: Windows host build + protocol conformance
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        run: dotnet build win/src/MantaMonitor/MantaMonitor.csproj -c Release
+
+      # The THIRD encoder held to protocol/test-vectors.json, alongside the
+      # JavaScript and Python ones. C# has the same banker's-rounding trap as
+      # Python - Math.Round(42.5) is 42 - so this guard is not theoretical.
+      - name: SYSMON protocol conformance (C#)
+        shell: pwsh
+        run: |
+          $exe = "win/src/MantaMonitor/bin/Release/net48/Manta Monitor.exe"
+          & $exe --check-protocol
+          $out = "win/src/MantaMonitor/bin/Release/net48/protocol-check.txt"
+          if (Test-Path $out) { Get-Content $out }
+          if (Select-String -Path $out -Pattern "FAILED" -Quiet) { exit 1 }
+
   lint:
     name: Syntax
     runs-on: ubuntu-latest

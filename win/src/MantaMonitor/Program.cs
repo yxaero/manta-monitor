@@ -22,12 +22,58 @@ namespace MantaMonitor
         private static object _latest;
         private static bool _screenshot;
         private static bool _sim;
+        private static MantaLink _link;
 
         [STAThread]
         private static void Main(string[] args)
         {
             _screenshot = args.Contains("--screenshot");
             _sim = args.Contains("--sim");
+
+            // --send-test: arm the link with a known frame and hold it briefly.
+            // Mirrors deck/probe.sh --send. The pad should read CPU 42% /
+            // 55 C / GPU 17%; the screen is the ground truth, since a write can
+            // succeed while the firmware ignores the report.
+            if (args.Contains("--send-test"))
+            {
+                Log.Init();
+                var report = new System.Text.StringBuilder();
+                var link = new MantaLink(null);
+                link.Update(new Telemetry
+                {
+                    CpuLoad = 42, GpuLoad = 17, RamPct = 50,
+                    VramPct = 30, CpuTemp = 55, GpuTemp = 61, Fps = null,
+                });
+                link.SetArmed(true);
+                for (int i2 = 0; i2 < 12; i2++)
+                {
+                    System.Threading.Thread.Sleep(250);
+                    Application.DoEvents();      // the link runs on a WinForms timer
+                }
+                var st = link.Status();
+                report.AppendLine("devices open : " + link.DeviceCount);
+                report.AppendLine("last error   : " + (link.LastError ?? "(none)"));
+                report.AppendLine("frame        : " + BitConverter.ToString(
+                    SysmonEncoder.Encode(new Telemetry
+                    {
+                        CpuLoad = 42, GpuLoad = 17, RamPct = 50,
+                        VramPct = 30, CpuTemp = 55, GpuTemp = 61,
+                    }), 0, 10).Replace("-", " ").ToLowerInvariant());
+                report.AppendLine(link.DeviceCount > 0
+                    ? "RESULT: wrote to " + link.DeviceCount + " interface(s) - CHECK THE PAD SCREEN"
+                    : "RESULT: no vendor interface found");
+                link.Dispose();
+                System.IO.File.WriteAllText(System.IO.Path.Combine(
+                    System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".",
+                    "send-test.txt"), report.ToString());
+                Console.WriteLine(report.ToString());
+                return;
+            }
+            if (args.Contains("--check-protocol"))
+            {
+                Environment.ExitCode = ProtocolCheck.Run();
+                return;
+            }
 
             if (args.Contains("--sensors"))
             {
@@ -59,11 +105,29 @@ namespace MantaMonitor
                     _hw.Open();
                 }
 
+                _link = new MantaLink(() =>
+                {
+                    _bridge?.Emit("link", _link.Status());
+                    RefreshTrayIcon();
+                });
+
                 _bridge = new Bridge();
                 _panel = new PanelForm();
                 _bridge.Send = json => _panel.Post(json);
                 _bridge.OnInit = BuildInit;
-                _bridge.OnSet = (k, v) => { Log.Info("set " + k + " = " + v); return null; };
+                _bridge.OnSet = (k, v) =>
+                {
+                    switch (k)
+                    {
+                        case "send":
+                            _link.SetArmed(Convert.ToBoolean(v));
+                            break;
+                        default:
+                            Log.Info("set " + k + " = " + v + " (not persisted yet)");
+                            break;
+                    }
+                    return null;
+                };
                 _bridge.OnResize = h => _panel.SetContentHeight(h);
 
                 _tray = new NotifyIcon
@@ -77,7 +141,7 @@ namespace MantaMonitor
                 menu.Items.Add("Open panel", null, (s, e) => TogglePanel());
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Quit Manta Monitor", null, (s, e) => { _tray.Visible = false; Application.Exit(); });
-                Application.ApplicationExit += (s, e) => _hw?.Dispose();
+                Application.ApplicationExit += (s, e) => { _link?.Dispose(); _hw?.Dispose(); };
                 _tray.ContextMenuStrip = menu;
 
                 string uiRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui");
@@ -177,8 +241,9 @@ namespace MantaMonitor
             _latest = snap;
             TrayHist.Add(cpuLoad);
             while (TrayHist.Count > 8) TrayHist.RemoveAt(0);
-            _tray.Icon = TrayIcon.Render(TrayHist, "lime", false, false);
+            RefreshTrayIcon();
             _tray.Text = TrayTooltip(snap);
+            if (_link != null && _hw != null) _link.Update(_hw.LastTelemetry);
             _bridge.Emit("sample", snap);
         }
 
@@ -189,6 +254,14 @@ namespace MantaMonitor
             var cpu = snap.GetType().GetProperty("cpu")?.GetValue(snap);
             var load = cpu?.GetType().GetProperty("load")?.GetValue(cpu) as double?;
             return load ?? 0;
+        }
+
+        private static void RefreshTrayIcon()
+        {
+            if (_tray == null) return;
+            _tray.Icon = TrayIcon.Render(TrayHist, "lime",
+                _link != null && _link.Armed,
+                _link != null && _link.DeviceCount > 0);
         }
 
         private static string TrayTooltip(object snap)
@@ -218,7 +291,7 @@ namespace MantaMonitor
             },
             simulated = _hw == null,
             platform = "win32",
-            link = new { armed = false, connected = false, count = 0, hid = true },
+            link = _link != null ? _link.Status() : (object)new { armed = false, connected = false, count = 0, hid = true },
             launchAtLogin = false,
             latest = _latest ?? (_hw != null ? _hw.Snapshot() : MockSensors.Next()),
         };
