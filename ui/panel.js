@@ -169,7 +169,7 @@ let busiest = 0;
 function ingest(s) {
   S = s;
   if (hardwareSig(s) !== hwSig) { hwSig = hardwareSig(s); buildFull(s); }
-  renderFpsSvc();
+  renderSensorAccess();
   // busiest drive for the compact row (sticky-ish: only jump when clearly busier)
   let bi = busiest, best = -1;
   s.disks.forEach((d, i) => { const t = (d.read || 0) + (d.write || 0); if (t > best) { best = t; bi = i; } });
@@ -364,25 +364,27 @@ function renderLink() {
     ? `CONNECTED${n > 1 ? ' ×' + n : ''} · VID 0079 · PID 198C`
     : 'NOT FOUND · REQUIRES USB WIRED MODE');
 }
-let fpsInstallAt = 0;
-function renderFpsSvc() {
-  if (platform === 'darwin') {   // no capture API on macOS — FPS is honestly absent
-    set('fps-svc', 'NOT AVAILABLE ON MACOS · NO CAPTURE API');
-    el('fps-install').hidden = true;
+let sensorAccessAt = 0;
+let sensorAccess = null;        // {available, error} pushed from main
+function renderSensorAccess() {
+  if (platform !== 'win32') {   // elevation is a Windows concern only
+    set('sensor-access', platform === 'darwin' ? 'SMC · NO ADMIN REQUIRED' : 'NOT APPLICABLE');
+    el('sensor-enable').hidden = true;
     return;
   }
-  const on = S && S.fpsSvc;
-  const installing = !on && Date.now() - fpsInstallAt < 120000;
-  set('fps-svc', on ? 'RUNNING · PRESENTMON ETW · PORT 8086'
-    : installing ? 'INSTALLING — ACCEPT THE ADMIN PROMPT…'
-      : 'NOT INSTALLED — FPS SHOWS "—" UNTIL SET UP');
-  el('fps-install').hidden = !!on || installing || sim;
+  const on = sensorAccess ? sensorAccess.available : (S && S.lhm);
+  const waiting = !on && Date.now() - sensorAccessAt < 45000;
+  set('sensor-access', on ? 'FULL · CPU TEMP & POWER LIVE'
+    : waiting ? 'WAITING — ACCEPT THE ADMIN PROMPT…'
+      : 'LIMITED — CPU TEMP & POWER SHOW "—"');
+  el('sensor-enable').hidden = !!on || waiting || sim;
 }
-el('fps-install').onclick = () => {
-  fpsInstallAt = Date.now();
-  renderFpsSvc();
-  window.monitor.set('installFps', true);
+el('sensor-enable').onclick = () => {
+  sensorAccessAt = Date.now();
+  renderSensorAccess();
+  window.monitor.set('sensorAccess', true);
 };
+
 sw.onclick = () => { linkSt.armed = !linkSt.armed; renderLink(); window.monitor.set('send', linkSt.armed); };
 
 // ── settings controls ────────────────────────────────────────────────────────
@@ -467,6 +469,7 @@ function reportHeight() {
 
   window.monitor.onSample(ingest);
   window.monitor.onLink(st => { linkSt = st; renderLink(); });
+  window.monitor.onSensorAccess(st => { sensorAccess = st; renderSensorAccess(); });
   // notch side + position follow where the panel opens relative to the tray
   window.monitor.onPlacement(p => {
     el('drop').classList.toggle('flip', p.notch === 'bottom');

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Settings } = require('./settings');
@@ -12,6 +12,7 @@ const { spawn } = require('child_process');
 
 const SIM = process.argv.includes('--sim');
 const SCREENSHOT = process.argv.includes('--screenshot');
+const PATHS_ONLY = process.argv.includes('--paths');
 const PANEL_W = 392;
 const PANEL_MAX_H = 720;
 
@@ -86,6 +87,68 @@ function updateTray() {
     (s.fps ? ` · FPS ${Math.round(s.fps.value)}` : '') + `\n` +
     `NET ↓ ${net.down ?? '—'} MB/s · MANTA ${st.armed ? (st.connected ? 'ON' : 'ON · NO DEVICE') : 'OFF'}`
   );
+}
+
+// ── elevated sensor access (Windows) ─────────────────────────────────────────
+// CPU package temperature and power can only be read through a kernel driver,
+// so they need an elevated helper — every session, not just once. The driver
+// install itself is one-time.
+//
+// This is a portable app: it must run from anywhere with no installer and no
+// admin. So elevation is opt-in and explained, never a bare UAC prompt at
+// launch, and declining leaves a working app rather than a panel of dashes.
+async function requestSensorAccess({ force = false } = {}) {
+  if (process.platform !== 'win32' || !provider || !provider.enableElevated) return false;
+  if (provider.sensorAccess().available) return true;      // already attached
+
+  const choice = settings.get('sensorAccess');
+  if (!force && choice === 'declined') return false;       // asked, said no
+
+  if (force || choice === 'unset') {
+    const { response } = await dialog.showMessageBox({
+      type: 'question',
+      title: 'Manta Monitor',
+      message: 'Enable full sensor access?',
+      detail: [
+        'CPU temperature, power and clock speeds can only be read with administrator access on Windows.',
+        '',
+        'Enabling will:',
+        '    \u2022  ask for administrator permission (a Windows UAC prompt)',
+        '    \u2022  start LibreHardwareMonitor in the background',
+        '    \u2022  install the PawnIO driver the first time, if not already present',
+        '',
+        'Without it Manta Monitor still works. CPU and GPU load, GPU temperature, memory, disk and network are all read with no special permission \u2014 only CPU temperature and power will show \u201C\u2014\u201D.',
+        '',
+        'You can change this any time in Settings.',
+      ].join('\n'),
+      buttons: ['Enable', 'Not now'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    settings.set('sensorAccess', response === 0 ? 'granted' : 'declined');
+    if (response !== 0) return false;
+  }
+
+  const ok = await provider.enableElevated();
+  if (!ok) {
+    // Declining UAC used to mean permanently blank sensors, with no explanation
+    // and no retry for the life of the process. Say so, and leave a way back.
+    dialog.showMessageBox({
+      type: 'info',
+      title: 'Manta Monitor',
+      message: 'Full sensor access was not enabled',
+      detail: [
+        'CPU temperature and power will show \u201C\u2014\u201D. Everything else keeps working.',
+        '',
+        'You can try again from Settings at any time.',
+      ].join('\n'),
+      buttons: ['OK'],
+      noLink: true,
+    });
+  }
+  if (panel && !panel.isDestroyed()) panel.webContents.send('sensorAccess', provider.sensorAccess());
+  return ok;
 }
 
 // ── panel window ─────────────────────────────────────────────────────────────
@@ -175,6 +238,10 @@ ipcMain.handle('set', (_e, key, value) => {
       settings.set('launchAtLogin', value);
       app.setLoginItemSettings({ openAtLogin: value, args: [] });
       break;
+    case 'sensorAccess':
+      // user pressed ENABLE in Settings — force the prompt even if declined before
+      requestSensorAccess({ force: true }).catch(e => console.error('sensor access:', e.message));
+      break;
     case 'installFps': {
       if (process.platform !== 'win32') break;   // service is the Windows FPS path only
       // one-time elevated install of the FPS service (UAC prompt)
@@ -222,7 +289,26 @@ async function screenshotRun() {
 }
 
 // ── boot ─────────────────────────────────────────────────────────────────────
+// --paths: resolve every external-resource path and exit. Support tool, and
+// the packaging regression test: anything that resolves INTO app.asar is
+// unreachable by CreateProcess/powershell.exe and will fail only once packaged.
+function dumpPaths() {
+  const probe = p => ({ path: p, exists: (() => { try { return fs.existsSync(p); } catch (e) { return false; } })() });
+  const out = {
+    isPackaged: paths.isPackaged,
+    base: paths.base,
+    resourcesPath: process.resourcesPath || null,
+    insideAsar: /app\.asar(?![.\w])/.test(paths.base),
+    lhmDir: probe(paths.lhmDir),
+    lhmExe: probe(paths.lhmExe),
+    installScript: probe(paths.script('install-fps-service.ps1')),
+  };
+  process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+  app.exit(out.insideAsar ? 1 : 0);
+}
+
 app.whenReady().then(async () => {
+  if (PATHS_ONLY) return dumpPaths();
   settings = new Settings(app.getPath('userData'));
   provider = createProvider({ sim: SIM });
   link = new MantaLink(st => {
@@ -256,6 +342,10 @@ app.whenReady().then(async () => {
   await provider.init();
   await tick();
   setPoll(settings.get('pollMs'));
+
+  // After the first sample: if a privileged sensor source is not attached,
+  // either ask (first run) or silently re-elevate (previously granted).
+  if (!SIM && process.platform === 'win32') requestSensorAccess().catch(e => console.error('sensor access:', e.message));
   if (settings.get('send')) link.setArmed(true);
 
   if (SCREENSHOT) screenshotRun().catch(e => { console.error(e); app.quit(); });

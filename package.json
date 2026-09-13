@@ -12,11 +12,15 @@
     "shot": "electron . --sim --screenshot",
     "fps-service": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-fps-service.ps1",
     "fps-service-remove": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-fps-service.ps1",
+    "build": "electron-builder --win",
+    "build:dir": "electron-builder --win --dir",
+    "paths": "electron . --paths",
     "check:protocol": "node scripts/check-protocol.js",
     "test": "node scripts/check-protocol.js"
   },
   "devDependencies": {
-    "electron": "^33.2.0"
+    "electron": "^33.2.0",
+    "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "node-hid": "^3.1.2",

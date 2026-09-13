@@ -14,6 +14,16 @@ directories:
   output: dist
   buildResources: build
 
+# node-hid is the only native dependency and it ships N-API v4 prebuilds
+# (node_modules/node-hid/prebuilds/), selected at runtime by pkg-prebuilds.
+# N-API is ABI-stable across Electron majors, so there is nothing to rebuild -
+# and rebuilding would drag in node-gyp and a Visual Studio toolchain, which
+# also chokes on the space in this project's path.
+#
+# Keep this false, and keep node-hid the ONLY native dep: it is what makes
+# Electron upgrades a version bump rather than a toolchain project.
+npmRebuild: false
+
 files:
   - "src/**/*"
   - "ui/**/*"
@@ -32,23 +42,39 @@ extraResources:
   - from: scripts
     to: scripts
     filter: ["*.ps1"]
-  - from: service
-    to: service
-    filter: ["**/*", "!bin/*.xml", "!bin/*.log"]
+  # service/ is deliberately NOT shipped in the portable build. A Windows
+  # service is by definition not portable, requires admin to install, and was
+  # the source of the LocalSystem-runs-a-user-writable-script escalation.
+  # FPS is therefore absent rather than broken - see src/fps-client.js.
 
 win:
   target:
-    - target: nsis
+    # PORTABLE build: unzip and run. No installer, no admin to install, no
+    # service, nothing written outside the folder and %APPDATA%.
+    #
+    # 'zip' (a folder) rather than electron-builder's 'portable' target, which
+    # is a self-extracting exe that unpacks ~200 MB into %TEMP% on EVERY launch
+    # - slow, and "unsigned PE materialises in temp and executes" is one of the
+    # strongest AV heuristics there is. A folder never extracts.
+    - target: zip
       arch: [x64]
+    # For an unpacked tree while testing, pass --dir on the CLI. 'dir' is a
+    # command-line flag, not a target value; putting it here fails schema
+    # validation with a message that does not say which key is wrong.
   # icon: build/icon.ico             # TODO(launch-blocker): no .ico exists yet.
                                      # ui/assets/manta-logo.png is a 78x12 wordmark
                                      # and is unusable as an app icon. Needs a real
                                      # multi-resolution set (16/20/24/32/48/64/128/256)
                                      # with the small sizes hand-tuned, not downscaled.
                                      # Until then builds use the default Electron icon.
-  publisherName: ["Genki"]           # MUST match the signing certificate CN exactly
-  # signing: configure once the certificate lands. Sign the app, the installer,
-  # the uninstaller, and HID.node under app.asar.unpacked.
+  # Signing, once a certificate lands. In electron-builder 26 these live under
+  # signtoolOptions / azureSignOptions - publisherName at the `win` level is a
+  # schema error, and the validator only says "configuration.win should be
+  # null" without naming the offending key.
+  # signtoolOptions:
+  #   publisherName: ["Genki"]        # MUST match the certificate CN exactly
+  #   signingHashAlgorithms: ["sha256"]
+  # Sign: the app exe, HID.node under app.asar.unpacked, and the zip contents.
 
 nsis:
   oneClick: false

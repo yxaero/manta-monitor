@@ -121,31 +121,41 @@ class Lhm {
     } catch (e) { console.error('lhm config patch failed:', e.message); }
   }
 
-  async start() {
+  // Attach to an ALREADY-RUNNING LibreHardwareMonitor. Never elevates, never
+  // prompts. Safe on every launch.
+  async attach() {
     if (process.platform !== 'win32') return false;
-    if (await this.probe()) { this.available = true; return true; } // already running
+    this.available = await this.probe();
+    return this.available;
+  }
+
+  // Start our bundled copy elevated. This ALWAYS shows a UAC prompt, and on a
+  // clean machine LibreHardwareMonitor installs the PawnIO kernel driver as
+  // part of first start. Only call with explicit user consent — see
+  // requestSensorAccess() in src/main.js.
+  //
+  // There is deliberately no unelevated spawn attempt first. LibreHardwareMonitor.exe
+  // carries a requireAdministrator manifest, so CreateProcess fails with
+  // ERROR_ELEVATION_REQUIRED every single time. The previous code tried anyway,
+  // swallowed the async 'error' event, set startedByUs on a process that never
+  // existed, and then waited 4 s for it to appear — 4 s added to every launch
+  // for an outcome that was impossible.
+  async elevate() {
+    if (process.platform !== 'win32') return false;
+    if (await this.probe()) { this.available = true; return true; }
     if (!fs.existsSync(LHM_EXE)) { this.lastError = 'lhm bundle missing'; return false; }
     this.patchConfig();
     try {
-      const child = spawn(LHM_EXE, [], { cwd: LHM_DIR, detached: true, stdio: 'ignore' });
-      child.on('error', () => {});
-      child.unref();
+      execFile('powershell', ['-NoProfile', '-Command',
+        `Start-Process -FilePath '${LHM_EXE.replace(/'/g, "''")}' -WorkingDirectory '${LHM_DIR.replace(/'/g, "''")}' -Verb RunAs -WindowStyle Hidden`],
+        err => { if (err) this.lastError = 'elevation declined or failed'; });
       this.startedByUs = true;
     } catch (e) {
       this.lastError = e.message;
     }
-    // If plain spawn failed (elevation required), go through ShellExecute/runas.
-    // One UAC prompt on first launch — same behavior as the original sender.
-    if (!(await this.waitUp(4000))) {
-      try {
-        execFile('powershell', ['-NoProfile', '-Command',
-          `Start-Process -FilePath '${LHM_EXE.replace(/'/g, "''")}' -WorkingDirectory '${LHM_DIR.replace(/'/g, "''")}' -Verb RunAs -WindowStyle Hidden`],
-          () => {});
-        this.startedByUs = true;
-      } catch (e) { this.lastError = e.message; }
-      await this.waitUp(30000); // user may take a while to answer UAC
-    }
+    await this.waitUp(30000);   // the user may take a while to answer UAC
     this.available = await this.probe();
+    if (!this.available && !this.lastError) this.lastError = 'elevation declined';
     return this.available;
   }
 

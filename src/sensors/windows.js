@@ -24,8 +24,10 @@ class WindowsProvider {
   }
 
   async init() {
-    // fire and forget; sensors come online when LHM is up
-    this.lhm.start().catch(() => {});
+    // Attach only — never prompts. Elevation is a separate, consented step
+    // (see requestSensorAccess() in src/main.js), so launching the app can
+    // never fire an unexplained UAC prompt at the user.
+    this.lhm.attach().catch(() => {});
     try {
       const cpu = await si.cpu();
       const brand = (cpu.brand || '').replace(/[®™]/g, '').trim();
@@ -203,6 +205,12 @@ class WindowsProvider {
     };
     return snap;
   }
+
+  // Explicit, user-consented elevation. Returns true if sensors came online.
+  async enableElevated() { return this.lhm.elevate(); }
+
+  // Is the privileged sensor source attached, and if not, why not?
+  sensorAccess() { return { available: this.lhm.available, error: this.lhm.lastError }; }
 
   async dispose() { /* LHM left running by design — it is elevated and reusable */ }
 }

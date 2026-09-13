@@ -9,6 +9,10 @@ const DEFAULTS = {
   send: false,                // send-to-Manta armed
   theme: { base: 'oceanic', accent: 'lime' },
   launchAtLogin: false,
+  // Windows: has the user been asked about elevated sensor access?
+  // 'unset' -> ask on first run | 'granted' -> elevate at launch
+  // 'declined' -> run reduced, never ask again (re-enable in Settings)
+  sensorAccess: 'unset',
   // Manta USB IDs — override in settings.json if a firmware build enumerates
   // differently (numbers, e.g. 121 / 6540 or 0x0079 / 0x198C as decimals)
   mantaVid: null,
