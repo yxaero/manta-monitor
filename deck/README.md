@@ -16,14 +16,47 @@ curl -L https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/dow
 
 ## Step zero — probe before deploying (from this PC)
 
+**Nothing in this directory has ever run on real hardware.** Every VID/PID,
+hwmon path, RAPL node and hidraw write below is an assumption until the probe
+says otherwise. Run it before writing any more Deck code.
+
 ```powershell
 ssh deck@<ip> 'bash -s' < deck/probe.sh              # inventory
-ssh deck@<ip> 'bash -s -- --send' < deck/probe.sh    # + one test frame to the pad
+ssh deck@<ip> 'bash -s -- --send' < deck/probe.sh    # + the transport test
 ```
 
-`--send` (pad in USB wired mode) should make the pad show CPU 42% / 55°C /
-GPU 17%. Paste the output back — it confirms the pad's VID/PID, the hwmon
-names, and whether mangoapp writes logs without launch options.
+### The decisive question: can we write to the pad at all?
+
+The backend sends with `os.write()` on `/dev/hidrawN`. On Linux that needs an
+**interrupt OUT endpoint** and returns `-ENOSYS` without one — whereas Windows
+hidapi silently converts the same call into a `SET_REPORT` control transfer,
+which is what `SYSMON_EXPAND_CN.md` actually specifies. So the Windows path
+working tells us nothing about Linux.
+
+`--send` writes one frame three ways with four seconds between each, stepping
+the pad's CPU field 41 → 42 → 43. **Watch the pad's screen** — a syscall can
+succeed while the firmware ignores the report, so the screen is ground truth:
+
+| Pad ends on | Transport | What it means |
+|---|---|---|
+| 41 | `write()` | current code path is sound |
+| 42 | `HIDIOCSOUTPUT` | ship the ioctl; matches the spec's SET_REPORT(Output) |
+| 43 | `HIDIOCSFEATURE` | works, but flag to the factory — spec says Output |
+| unchanged | none | firmware ask: add an interrupt OUT endpoint |
+
+### Run it three times
+
+1. **Pad wired, native mode** — the baseline, and the transport answer.
+2. **2.4G dongle instead of the pad** — decides whether the docked-Deck
+   scenario works at all. The docs conflict here: `SYSMON_EXPAND_CN.md` says
+   SYSMON is wired-only, `MANTA_MONITOR_BRIEF.md` §9 says it goes over the
+   dongle.
+3. **Pad in an emulation-cartridge mode** (GameCube/DS4/…) — captures those
+   VID/PIDs so the UI can say *"Manta is in DS4 mode"* instead of *"No pad"*.
+
+Paste all three outputs back. They also confirm the hwmon names, the battery
+and fan nodes, whether RAPL exists on this kernel, and whether mangoapp logs
+without per-game launch options.
 
 ## Build + deploy (from this PC)
 
