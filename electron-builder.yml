@@ -6,6 +6,8 @@
 # app.asar, which only Node's fs layer understands. src/paths.js resolves them
 # via process.resourcesPath; nothing may resolve them via __dirname.
 
+compression: maximum
+
 appId: com.genki.mantamonitor        # NEVER change - the NSIS upgrade GUID derives from it
 productName: Manta Monitor
 copyright: © 2026 Genki
@@ -77,7 +79,18 @@ win:
     # is a self-extracting exe that unpacks ~200 MB into %TEMP% on EVERY launch
     # - slow, and "unsigned PE materialises in temp and executes" is one of the
     # strongest AV heuristics there is. A folder never extracts.
+    # zip  - primary. Windows extracts it natively, and once unpacked the app
+    #        launches instantly. Bigger download, better daily experience.
+    # 7z   - same payload under LZMA, ~35% smaller. Native in Windows 11 23H2+,
+    #        needs 7-Zip/WinRAR on Windows 10. Offered as the small alternative.
+    #
+    # NOT the 'portable' target: it produces a self-extracting exe of the same
+    # ~68 MB, but measurement showed it re-extracts the whole ~240 MB tree on
+    # EVERY launch (11.8s first run, 11.7s second - no caching), which is the
+    # wrong trade for a tray app that starts at login.
     - target: zip
+      arch: [x64]
+    - target: 7z
       arch: [x64]
     # For an unpacked tree while testing, pass --dir on the CLI. 'dir' is a
     # command-line flag, not a target value; putting it here fails schema
