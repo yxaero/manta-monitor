@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+build/out/
+native/mac-sensors/.build/
+deck/manta-link/dist/
+__pycache__/
+*.pyc
+
+# vendored third-party binaries — restored by CI, not committed
+# (lhm/ is removed entirely in W1; LibreHardwareMonitorLib comes from NuGet)
+lhm/
+service/bin/*.exe
+
+# generated service registration + runtime state — never commit these,
+# they embed absolute developer paths (see plan: blocker #1)
+service/bin/*.xml
+service/bin/*.log
+*.log
+
+# local settings / secrets
+.env
+*.pfx
+*.p12
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

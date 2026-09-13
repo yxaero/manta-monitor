@@ -1,0 +1,11 @@
+{
+  "name": "Manta Link",
+  "author": "Genki",
+  "flags": ["root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["hardware", "controller", "telemetry"],
+    "description": "Streams Steam Deck telemetry (CPU/GPU/RAM/temps/FPS) to a Genki Manta controller over USB.",
+    "image": ""
+  }
+}

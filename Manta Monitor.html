@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manta Monitor — menu-bar panel</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+:root{
+--bg:#021D48;--panel:#04244F;--panelHi:#062A5A;--raised:#083166;
+--border:#123E7A;--borderHi:#2A5C9E;
+--text:#F2F5FA;--dim:#AEC4E0;--faint:#6E90BD;
+--acc:#C8F135;--onAcc:#0A1526;
+--ok:#38D1BA;--warn:#FFC24D;--err:#FF5A5A;
+--fd:'Rajdhani',system-ui,sans-serif;--fb:'Barlow',system-ui,sans-serif;--fm:'JetBrains Mono',ui-monospace,monospace;
+/* accent-derived fills. Every chart area and armed tint reads these, so one
+   accent change repaints the whole panel — no literal rgba() anywhere below. */
+--accF:rgba(200,241,53,.17);--accF2:rgba(200,241,53,.12);--okF:rgba(56,209,186,.2);
+--desk:#010B1C;--desk2:#062A5A;--barBg:rgba(2,29,72,.82);
+}
+.fA{fill:var(--accF)}
+.fB{fill:var(--okF)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--desk);background-image:radial-gradient(120% 70% at 78% -10%,var(--desk2) 0%,var(--desk) 62%);color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased}
+a{color:var(--acc);text-decoration:none}a:hover{color:#DCFF5C}
+.desk{min-height:100vh;padding-bottom:64px}
+/* ── neutral menu bar ── */
+.bar{height:28px;display:flex;align-items:center;padding:0 12px 0 14px;background:var(--barBg);border-bottom:1px solid var(--border);backdrop-filter:blur(12px);position:sticky;top:0;z-index:20}
+.bar .brand{font-family:var(--fd);font-size:12.5px;font-weight:700;letter-spacing:1.6px;color:var(--dim)}
+.bar .spacer{flex:1}
+.tray{display:flex;align-items:center;gap:13px;height:100%}
+.tg{display:flex;align-items:center;gap:5px}
+.tg .k{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.9px;color:var(--faint)}
+.tg .v{font-family:var(--fm);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);min-width:30px;text-align:right}
+.tg.host{padding:0 8px;height:20px;border:1px solid var(--acc);background:var(--accF2);border-radius:3px}
+.tg.host .v{color:var(--acc);min-width:0}
+.pip{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.pip.off{background:var(--border)}
+/* ── dropdown shell ── */
+.drop{position:relative;width:392px;margin:9px 12px 0 auto;background:var(--panel);border:1px solid var(--borderHi);border-radius:10px;box-shadow:0 24px 60px -18px rgba(0,0,0,.8),0 2px 0 rgba(255,255,255,.03) inset;overflow:hidden}
+.notch{position:absolute;top:-6px;right:104px;width:11px;height:11px;background:var(--panel);border-left:1px solid var(--borderHi);border-top:1px solid var(--borderHi);transform:rotate(45deg)}
+.head{display:flex;align-items:center;gap:10px;padding:11px 14px 10px;border-bottom:1px solid var(--border)}
+.head h1{margin:0;font-family:var(--fd);font-size:16px;font-weight:700;letter-spacing:.6px;line-height:1}
+.head .host{font-family:var(--fm);font-size:8.5px;letter-spacing:.5px;color:var(--faint);margin-top:3px}
+.seg{display:flex;margin-left:auto;border:1px solid var(--border);border-radius:3px;overflow:hidden}
+.seg button{appearance:none;border:0;background:transparent;color:var(--faint);font-family:var(--fm);font-size:8.5px;font-weight:700;letter-spacing:.9px;padding:5px 9px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--onAcc)}
+/* ── shared instruments ── */
+.meter{height:3px;background:var(--raised);position:relative;overflow:hidden;margin-top:6px}
+.meter i{position:absolute;top:0;bottom:0;background:var(--acc)}
+.meter i.b{background:var(--borderHi)}
+.wall{display:flex;gap:2px;align-items:flex-end;height:34px}
+.wall i{flex:1;min-width:2px;background:var(--borderHi);display:block;min-height:2px}
+.wall i.hot{background:var(--acc)}
+.ring{display:block}
+.ring .rl{font-family:var(--fm);font-size:9px;font-weight:700;font-variant-numeric:tabular-nums}
+.ring .rk{font-family:var(--fm);font-size:5.5px;letter-spacing:.6px;fill:var(--faint)}
+/* ── compact ── */
+.rows{display:flex;flex-direction:column}
+.row{display:grid;grid-template-columns:44px minmax(0,1fr) 96px;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border)}
+.row:last-child{border-bottom:0}
+.row .lab{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.9px;color:var(--faint);line-height:1.35}
+.big{display:flex;align-items:baseline;gap:3px}
+.big .n{font-family:var(--fd);font-size:25px;font-weight:700;line-height:.9;font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+.big .u{font-family:var(--fm);font-size:8.5px;font-weight:500;color:var(--faint)}
+.facts{display:flex;gap:9px;margin-top:4px;flex-wrap:wrap}
+.facts span{font-family:var(--fm);font-size:8.5px;letter-spacing:.3px;color:var(--dim);white-space:nowrap}
+.facts b{font-weight:700;color:var(--text)}
+.tpill{padding:1px 4px;border-radius:2px;font-weight:700}
+/* ── full ── */
+.sec{border-bottom:1px solid var(--border)}
+.sec:last-child{border-bottom:0}
+.sh{display:flex;align-items:center;gap:8px;width:100%;padding:7px 14px;background:var(--panelHi);border:0;cursor:pointer;text-align:left}
+.sh .cv{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--faint);flex-shrink:0}
+.sh .cv.cl{border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid var(--faint);border-right:0}
+.sh .t{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:1.2px;color:var(--dim)}
+.sh .s{margin-left:auto;font-family:var(--fm);font-size:9px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text)}
+/* hero band: the section's headline reading as an instrument, not a row */
+.hero{display:flex;align-items:center;gap:12px;padding:10px 14px 11px;border-bottom:1px solid var(--border)}
+.hero .hn{font-family:var(--fd);font-size:34px;font-weight:700;line-height:.85;font-variant-numeric:tabular-nums;letter-spacing:-.5px;min-width:56px}
+.hero .hu{font-family:var(--fm);font-size:8px;color:var(--faint);letter-spacing:.6px;display:block;margin-top:4px}
+.hero .htr{flex:1;min-width:0}
+.dr{display:grid;grid-template-columns:minmax(0,1fr) 70px 60px;align-items:center;gap:8px;padding:4px 14px}
+.dr:nth-child(odd){background:rgba(255,255,255,.014)}
+.dr .n{font-family:var(--fm);font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dr .v{font-family:var(--fm);font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;color:var(--text)}
+.dr .rowbar{height:4px;background:var(--raised);position:relative;overflow:hidden}
+.dr .rowbar i{position:absolute;top:0;bottom:0;left:0;background:var(--borderHi)}
+.pad{padding:8px 14px 10px}
+.wallblk{padding:8px 14px 10px}
+.wallblk .wt{display:flex;justify-content:space-between;margin-bottom:5px}
+.wallblk .wt span{font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint)}
+.stack{height:12px;background:var(--raised);border:1px solid var(--border);display:flex;overflow:hidden}
+.stack i{display:block;height:100%}
+.leg{display:flex;gap:12px;margin-top:6px}
+.leg span{display:flex;align-items:center;gap:4px;font-family:var(--fm);font-size:8px;letter-spacing:.3px;color:var(--dim)}
+.leg em{width:7px;height:7px;display:block;font-style:normal}
+.drive{padding:7px 14px 3px}
+.drive .top{display:flex;align-items:baseline;gap:8px}
+.drive .top .nm{font-family:var(--fd);font-size:13px;font-weight:700;letter-spacing:.3px}
+.drive .top .cap{font-family:var(--fm);font-size:8.5px;color:var(--faint);margin-left:auto;font-variant-numeric:tabular-nums}
+.drive .b{height:6px;background:var(--raised);border:1px solid var(--border);position:relative;margin:5px 0 4px;overflow:hidden}
+.drive .b i{position:absolute;top:0;bottom:0;left:0;background:var(--borderHi)}
+.drive .row2{display:flex;align-items:center;gap:9px;padding-bottom:5px}
+.drive .row2 span{font-family:var(--fm);font-size:8.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.tagok{color:var(--ok);font-weight:700}
+.iface{padding:8px 14px 10px;display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:10px;align-items:center}
+.iface .nm{font-family:var(--fd);font-size:13px;font-weight:700;letter-spacing:.3px}
+.iface .du{display:flex;flex-direction:column;gap:3px;margin-top:4px}
+.iface .du span{font-family:var(--fm);font-size:9px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.iface .du b{color:var(--text)}
+/* ── footer ── */
+.foot{display:flex;align-items:center;gap:10px;padding:9px 14px;background:var(--panelHi);border-top:1px solid var(--border)}
+.sw{position:relative;width:32px;height:16px;border-radius:9px;border:1px solid var(--border);background:var(--raised);cursor:pointer;flex-shrink:0;padding:0;appearance:none;transition:background .16s,border-color .16s}
+.sw i{position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--faint);transition:transform .16s,background .16s}
+.sw[aria-pressed=true]{background:var(--accF2);border-color:var(--acc)}
+.sw[aria-pressed=true] i{transform:translateX(16px);background:var(--acc)}
+.foot .fl{display:flex;flex-direction:column;gap:2px;min-width:0}
+.foot .fl b{font-family:var(--fm);font-size:8.5px;font-weight:700;letter-spacing:.8px;color:var(--text)}
+.foot .fl span{font-family:var(--fm);font-size:7.5px;letter-spacing:.3px;color:var(--faint)}
+.poll{margin-left:auto;display:flex;border:1px solid var(--border);border-radius:3px;overflow:hidden;flex-shrink:0}
+.poll button{appearance:none;border:0;background:transparent;color:var(--faint);font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.6px;padding:4px 6px;cursor:pointer}
+.poll button[aria-pressed=true]{background:var(--raised);color:var(--text)}
+.legend{width:392px;margin:12px 12px 0 auto;font-family:var(--fm);font-size:8.5px;line-height:1.7;letter-spacing:.3px;color:var(--faint)}
+.legend b{color:var(--dim);font-weight:500}
+/* settings view — lives under the gear, same row grammar as the rest */
+.gear{appearance:none;width:26px;height:24px;margin-left:6px;border:1px solid var(--border);border-radius:3px;background:transparent;color:var(--faint);cursor:pointer;display:grid;place-items:center;padding:0;flex-shrink:0}
+.gear[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--onAcc)}
+.sgrp{padding:9px 14px 10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+.sgrp:last-child{border-bottom:0}
+.sl{font-family:var(--fm);font-size:7.5px;font-weight:700;letter-spacing:1.2px;color:var(--faint)}
+.srow{display:flex;align-items:center;gap:8px;min-height:20px}
+.srow .sk{font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint);width:60px;flex-shrink:0}
+.srow .sval{font-family:var(--fm);font-size:8.5px;letter-spacing:.3px;color:var(--dim)}
+.snote{font-family:var(--fm);font-size:7px;letter-spacing:.3px;line-height:1.5;color:var(--faint)}
+.bases{display:flex;border:1px solid var(--border);border-radius:3px;overflow:hidden}
+.bases button{appearance:none;border:0;background:transparent;color:var(--faint);font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.8px;padding:5px 9px;cursor:pointer}
+.bases button[aria-pressed=true]{background:var(--acc);color:var(--onAcc)}
+.swatches{display:flex;gap:6px}
+.swatches button{appearance:none;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);cursor:pointer;padding:0}
+.swatches button[aria-pressed=true]{border-color:var(--text);box-shadow:0 0 0 2px var(--panel),0 0 0 3px var(--text)}
+/* the mark: white PNG, tinted through a mask so it follows the base's foreground */
+.logo{display:inline-block;vertical-align:-1px;background:currentColor;-webkit-mask:url('os/assets/manta-logo-78x12.png') center/contain no-repeat;mask:url('os/assets/manta-logo-78x12.png') center/contain no-repeat;margin-right:7px}
+.head h1{display:flex;align-items:center;color:var(--text)}
+.bar .brand{display:flex;align-items:center}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="desk">
+  <div class="bar">
+    <span class="brand"><i class="logo" style="width:58px;height:9px" role="img" aria-label="Manta"></i>MONITOR</span>
+    <span class="spacer"></span>
+    <div class="tray">
+      <span class="tg"><span class="k">CPU</span><svg style="width:34px;height:12px" viewBox="0 0 34 12" preserveAspectRatio="none"><path id="tsp-f" class="fA" stroke="none"></path><polyline id="tsp-l" fill="none" stroke="var(--acc)" stroke-width="1"></polyline></svg><span class="v" id="t-cpu">—</span></span>
+      <span class="tg"><span class="k">°C</span><span class="v" id="t-tmp">—</span></span>
+      <span class="tg"><span class="k">GPU</span><span class="v" id="t-gpu">—</span></span>
+      <span class="tg"><span class="k">NET</span><span class="v" id="t-net">—</span></span>
+      <span class="tg host" id="t-host"><span class="pip off" id="t-pip"></span><span class="v">MANTA</span></span>
+    </div>
+  </div>
+
+  <div class="drop">
+    <div class="notch"></div>
+    <div class="head">
+      <div>
+        <h1><i class="logo" style="width:78px;height:12px" role="img" aria-label="Manta"></i>MONITOR</h1>
+        <div class="host" id="hostline">WORKSTATION · UP 4D 06:12</div>
+      </div>
+      <div class="seg" role="group" aria-label="Density">
+        <button id="m-compact" aria-pressed="true">COMPACT</button>
+        <button id="m-full" aria-pressed="false">FULL</button>
+      </div>
+      <button class="gear" id="m-settings" aria-pressed="false" aria-label="Settings"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="6" cy="6" r="1.9"></circle><path d="M6 .8v1.6M6 9.6v1.6M.8 6h1.6M9.6 6h1.6M2.3 2.3l1.1 1.1M8.6 8.6l1.1 1.1M2.3 9.7l1.1-1.1M8.6 3.4l1.1-1.1"></path></svg></button>
+    </div>
+
+    <!-- ══ COMPACT ══ -->
+    <div class="rows" id="view-compact">
+      <div class="row">
+        <div class="lab">CPU<br>LOAD</div>
+        <div>
+          <div class="big"><span class="n" id="c-cpu">—</span><span class="u">%</span></div>
+          <div class="facts"><span class="tpill" id="c-cput">—</span><span><b id="c-cpuw">—</b> W</span><span><b id="c-cpuc">—</b> GHz</span></div>
+          <div class="meter"><i id="mt-cpu" style="width:0"></i></div>
+        </div>
+        <div class="wall" id="c-threads" title="16 threads"></div>
+      </div>
+      <div class="row">
+        <div class="lab">GPU<br>CORE</div>
+        <div>
+          <div class="big"><span class="n" id="c-gpu">—</span><span class="u">%</span></div>
+          <div class="facts"><span class="tpill" id="c-gput">—</span><span>VRAM <b id="c-vram">—</b>/24</span><span><b id="c-gpuw">—</b> W</span></div>
+          <div class="meter"><i id="mt-gpu" style="width:0"></i></div>
+        </div>
+        <svg class="spark" style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-gpu-f" class="fA" stroke="none"></path><polyline id="sp-gpu" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>
+      </div>
+      <div class="row">
+        <div class="lab">MEM<br>USED</div>
+        <div>
+          <div class="big"><span class="n" id="c-mem">—</span><span class="u">GB</span></div>
+          <div class="facts"><span>OF 64 · <b id="c-memp">—</b>%</span><span>CACHE <b>11.2</b></span><span>SWAP <b id="c-swap">—</b></span></div>
+          <div class="meter"><i id="mt-mem" style="width:0"></i><i class="b" id="mt-cache" style="width:0"></i></div>
+        </div>
+        <svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-mem-f" class="fA" stroke="none"></path><polyline id="sp-mem" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>
+      </div>
+      <div class="row">
+        <div class="lab">DISK<br>NVME0</div>
+        <div>
+          <div class="big"><span class="n" id="c-disk">—</span><span class="u">MB/S</span></div>
+          <div class="facts"><span class="tpill" id="c-diskt">—</span><span>1.4/2.0 TB</span><span class="tagok">SMART OK</span></div>
+          <div class="meter"><i id="mt-disk" style="width:70%"></i></div>
+        </div>
+        <svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-disk-f" class="fA" stroke="none"></path><polyline id="sp-disk" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>
+      </div>
+      <div class="row">
+        <div class="lab">NET<br>ETH0</div>
+        <div>
+          <div class="big"><span class="n" id="c-dn">—</span><span class="u">MB/S DOWN</span></div>
+          <div class="facts"><span>UP <b id="c-up">—</b></span><span>1 GB LINK · <b id="c-netp">—</b>%</span></div>
+          <div class="meter"><i id="mt-net" style="width:0"></i></div>
+        </div>
+        <!-- mirrored: down above the axis, up below — direction is readable without a legend -->
+        <svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none">
+          <path id="sp-dn-f" class="fA" stroke="none"></path>
+          <path id="sp-up-f" class="fB" stroke="none"></path>
+          <polyline id="sp-dn" fill="none" stroke="var(--acc)" stroke-width="1.1"></polyline>
+          <polyline id="sp-up" fill="none" stroke="var(--ok)" stroke-width="1.1"></polyline>
+          <line x1="0" y1="17" x2="96" y2="17" stroke="var(--border)" stroke-width=".5"></line>
+        </svg>
+      </div>
+    </div>
+
+    <!-- ══ FULL ══ -->
+    <div id="view-full" hidden></div>
+
+    <!-- ══ SETTINGS ══ -->
+    <div id="view-settings" hidden>
+      <div class="sgrp"><span class="sl">APPEARANCE</span>
+        <div class="srow"><span class="sk">BASE</span><div class="bases" id="bases" role="group" aria-label="Base"></div></div>
+        <div class="srow"><span class="sk">ACCENT</span><div class="swatches" id="accents" role="group" aria-label="Accent"></div><span class="sk" id="accname" style="width:auto;margin-left:auto"></span></div>
+        <div class="snote">SAME BASE + ACCENT TOKENS AS THE PAD. MONO TAKES THE BASE'S OWN FOREGROUND.</div>
+      </div>
+      <div class="sgrp"><span class="sl">SAMPLING</span>
+        <div class="srow"><span class="sk">POLL RATE</span><div class="poll" id="poll2" role="group" aria-label="Poll rate" style="margin-left:0"><button data-ms="500" aria-pressed="false">.5S</button><button data-ms="1000" aria-pressed="true">1S</button><button data-ms="2000" aria-pressed="false">2S</button></div></div>
+        <div class="srow"><span class="sk">LAUNCH</span><span class="sval">AT LOGIN · ON</span></div>
+      </div>
+      <div class="sgrp"><span class="sl">MANTA LINK</span>
+        <div class="srow"><span class="sk">SENDS</span><span class="sval">CPU % · GPU % · PKG TEMP · 1 HZ</span></div>
+        <div class="srow"><span class="sk">TRANSPORT</span><span class="sval">2.4G DONGLE · WIRED FALLBACK</span></div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <button class="sw" id="sw-manta" aria-pressed="false" aria-label="Send data to Manta"><i></i></button>
+      <div class="fl">
+        <b>SEND TO MANTA</b>
+        <span id="sw-note">OFF · PAD DASHBOARD SHOWS ITS OWN TELEMETRY</span>
+      </div>
+    </div>
+  </div>
+
+  <p class="legend"><b>Neutral chrome.</b> No traffic lights and no caption buttons, so the same panel reads as a macOS menu-bar item, a Windows tray flyout and a Linux panel applet. The accent marks what is live or armed; teal is always upstream traffic, so direction survives an accent change. Base and accent live under the gear.</p>
+</div>
+
+<script>
+// ── sample machine (mock telemetry) ────────────────────────────────────────
+const S={cpu:22,cput:54,cpuw:78,cpuc:4.4,threads:Array.from({length:16},()=>10),
+gpu:14,gput:48,gpuw:96,gpuc:2.31,vram:6.2,gpuhs:57,
+mem:23.4,cache:11.2,swap:0.4,
+dn:2.1,up:0.4,dn2:0.0,up2:0.0,
+disk:180,diskt:44,d2:0,d2t:38};
+const LINK=125;                              // 1 GbE ceiling, MB/s
+const H={};
+const hist=(k,v,n=44)=>{(H[k]=H[k]||Array(n).fill(v)).push(v);if(H[k].length>n)H[k].shift();return H[k]};
+const walk=(v,amp,lo,hi)=>Math.min(hi,Math.max(lo,v+(Math.random()-.5)*amp));
+const f1=v=>v.toFixed(1),f0=v=>Math.round(v);
+const pts=(arr,w,h,lo,hi)=>{const r=(hi-lo)||1;return arr.map((v,i)=>[i/(arr.length-1)*w,h-1-((v-lo)/r)*(h-2)])};
+
+function area(fillEl,lineEl,arr,w,h,fixed){
+  const lo=fixed?fixed[0]:Math.min(...arr),hi=fixed?fixed[1]:Math.max(...arr);
+  const P=pts(arr,w,h,lo,hi);
+  const d=P.map(p=>`${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  if(lineEl)lineEl.setAttribute('points',d);
+  if(fillEl)fillEl.setAttribute('d',`M0,${h} L${d.replace(/ /g,' L')} L${w},${h} Z`);
+}
+// half-height mirror: dir −1 draws upward from the axis, +1 downward.
+// Both directions share one cap so the two lobes stay comparable.
+function mirror(fillEl,lineEl,arr,w,h,dir,cap){
+  if(!arr)return;
+  const half=h/2,ax=half;
+  const P=arr.map((v,i)=>[i/(arr.length-1)*w,ax+dir*Math.min(1,v/cap)*(half-1)]);
+  const d=P.map(p=>`${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  if(lineEl)lineEl.setAttribute('points',d);
+  if(fillEl)fillEl.setAttribute('d',`M0,${ax} L${d.replace(/ /g,' L')} L${w},${ax} Z`);
+}
+const CIRC=2*Math.PI*13;
+function setRing(id,frac,col,label){
+  const arc=document.getElementById(id+'-a'),tx=document.getElementById(id+'-t');
+  if(!arc)return;
+  arc.setAttribute('stroke-dasharray',CIRC.toFixed(1));
+  arc.setAttribute('stroke-dashoffset',(CIRC*(1-Math.max(0,Math.min(1,frac)))).toFixed(1));
+  arc.setAttribute('stroke',col);
+  if(tx){tx.textContent=label;tx.setAttribute('fill',col)}
+}
+const tempCol=(v,warn,bad)=>v>=bad?'var(--err)':v>=warn?'var(--warn)':'var(--acc)';
+function tpill(id,v,warn,bad,suffix){
+  const e=document.getElementById(id);if(!e)return;
+  const col=v>=bad?'var(--err)':v>=warn?'var(--warn)':'var(--ok)';
+  e.textContent=f0(v)+(suffix||'°C');
+  e.style.color=col;e.style.background=v>=warn?'rgba(255,194,77,.14)':'rgba(56,209,186,.12)';
+  if(v>=bad)e.style.background='rgba(255,90,90,.16)';
+}
+
+// ── FULL markup ────────────────────────────────────────────────────────────
+const ringSvg=(id,k)=>`<svg class="ring" width="38" height="38" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="var(--raised)" stroke-width="3"></circle><circle id="${id}-a" cx="16" cy="16" r="13" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linecap="butt" transform="rotate(-90 16 16)"></circle><text id="${id}-t" class="rl" x="16" y="15.5" text-anchor="middle" dominant-baseline="middle" fill="var(--acc)">—</text><text class="rk" x="16" y="23" text-anchor="middle">${k}</text></svg>`;
+const traceSvg=(id,h,w)=>`<svg style="width:100%;height:${h}px;display:block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path id="${id}-f" class="fA" stroke="none"></path><polyline id="${id}-l" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>`;
+// read above the axis, write below — the shape says which way the bytes went
+const mirrorSvg=(id,h,w)=>`<svg style="width:100%;height:${h}px;display:block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path id="${id}r-f" class="fA" stroke="none"></path><path id="${id}w-f" class="fB" stroke="none"></path><polyline id="${id}r-l" fill="none" stroke="var(--acc)" stroke-width="1"></polyline><polyline id="${id}w-l" fill="none" stroke="var(--ok)" stroke-width="1"></polyline><line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="var(--border)" stroke-width=".5"></line></svg>`;
+const dr=(n,v,bar)=>`<div class="dr"><span class="n">${n}</span><span class="v" data-v="${v}">—</span>${bar?`<span class="rowbar"><i data-bar="${bar}"></i></span>`:'<span></span>'}</div>`;
+const sec=(id,title,sum,body)=>`<section class="sec"><button class="sh" data-sec="${id}"><span class="cv"></span><span class="t">${title}</span><span class="s" data-s="${sum}">—</span></button><div class="sb" data-body="${id}">${body}</div></section>`;
+
+function buildFull(){
+  document.getElementById('view-full').innerHTML=
+  sec('cpu','CPU · RYZEN 9 7950X','cpu',
+    `<div class="hero"><div><span class="hn" data-v="cpuN">—</span><span class="hu">LOAD %</span></div>
+      <div class="htr">${traceSvg('f-cpu',40,120)}</div>
+      ${ringSvg('r-cput','PKG')}${ringSvg('r-cpuw','WATT')}</div>`
+    +`<div class="wallblk"><div class="wt"><span>16 THREADS</span><span data-v="thrmax">—</span></div><div class="wall" id="f-wall"></div></div>`
+    +dr('PACKAGE TEMP','cput','cput')+dr('PACKAGE POWER','cpuw','cpuw')+dr('CORE CLOCK','cpuc','cpuc'))
+
+  +sec('gpu','GPU · RTX 4090','gpu',
+    `<div class="hero"><div><span class="hn" data-v="gpuN">—</span><span class="hu">CORE %</span></div>
+      <div class="htr">${traceSvg('f-gpu',40,120)}</div>
+      ${ringSvg('r-gput','CORE')}${ringSvg('r-gpuhs','HOT')}</div>`
+    +`<div class="pad"><div class="wt" style="display:flex;justify-content:space-between;margin-bottom:5px"><span style="font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint)">VRAM</span><span style="font-family:var(--fm);font-size:8.5px;font-weight:700" data-v="vramL">—</span></div>
+      <div class="stack"><i data-bar="vram" style="background:var(--acc)"></i></div></div>`
+    +dr('BOARD POWER','gpuw','gpuw')+dr('CORE CLOCK','gpuc','gpuc'))
+
+  +sec('mem','MEMORY · 64 GB DDR5-6000','mem',
+    `<div class="hero"><div><span class="hn" data-v="memN">—</span><span class="hu">GB USED</span></div>
+      <div class="htr">${traceSvg('f-mem',40,120)}</div>
+      ${ringSvg('r-memp','USED')}</div>`
+    +`<div class="pad"><div class="stack"><i data-bar="mem" style="background:var(--acc)"></i><i data-bar="cache" style="background:var(--borderHi)"></i></div>
+      <div class="leg"><span><em style="background:var(--acc)"></em>USED <b data-v="memL">—</b></span><span><em style="background:var(--borderHi)"></em>CACHED 11.2 GB</span><span><em style="background:var(--raised)"></em>FREE <b data-v="freeL">—</b></span></div></div>`
+    +dr('SWAP','swap','swap'))
+
+  +sec('sto','STORAGE','disk',
+    `<div class="drive"><div class="top"><span class="nm">NVME0</span><span class="cap">1.4 / 2.0 TB · 70%</span></div>
+      <div class="b"><i style="width:70%"></i></div>
+      <div class="row2"><span>R <b data-v="dr">—</b></span><span>W <b data-v="dw">—</b></span><span class="tpill" id="d0t">—</span><span class="tagok">SMART OK</span></div>
+      ${mirrorSvg('m-d0',30,120)}</div>
+     <div class="drive"><div class="top"><span class="nm">NVME1</span><span class="cap">0.6 / 1.0 TB · 60%</span></div>
+      <div class="b"><i style="width:60%"></i></div>
+      <div class="row2"><span>R <b data-v="d2r">—</b></span><span>W <b data-v="d2w">—</b></span><span class="tpill" id="d1t">—</span><span class="tagok">SMART OK</span></div>
+      ${mirrorSvg('m-d1',30,120)}</div>
+     <div class="drive" style="padding-bottom:9px"><div class="top"><span class="nm">SATA0</span><span class="cap">6.1 / 8.0 TB · 76%</span></div>
+      <div class="b"><i style="width:76%"></i></div>
+      <div class="row2"><span>IDLE</span><span class="tpill" id="d2t">—</span><span class="tagok">SMART OK</span></div></div>`)
+
+  +sec('net','NETWORK','net',
+    `<div class="iface"><div><span class="nm">ETH0</span>
+       <div class="du"><span>↓ <b data-v="dn">—</b></span><span>↑ <b data-v="up">—</b></span></div></div>
+      <svg style="width:116px;height:44px;display:block" viewBox="0 0 116 44" preserveAspectRatio="none">
+        <path id="f-dn-f" class="fA" stroke="none"></path><path id="f-up-f" class="fB" stroke="none"></path>
+        <polyline id="f-dn-l" fill="none" stroke="var(--acc)" stroke-width="1.1"></polyline>
+        <polyline id="f-up-l" fill="none" stroke="var(--ok)" stroke-width="1.1"></polyline>
+        <line x1="0" y1="22" x2="116" y2="22" stroke="var(--border)" stroke-width=".5"></line>
+      </svg></div>
+     <div class="iface" style="border-top:1px solid var(--border)"><div><span class="nm" style="color:var(--faint)">WLAN0</span>
+       <div class="du"><span style="color:var(--faint)">ASSOCIATED · IDLE</span></div></div>
+      <svg style="width:116px;height:44px;display:block" viewBox="0 0 116 44" preserveAspectRatio="none">
+        <line x1="0" y1="22" x2="116" y2="22" stroke="var(--border)" stroke-width=".5"></line>
+      </svg></div>`);
+
+  document.querySelectorAll('.sh').forEach(b=>b.onclick=()=>{
+    const body=document.querySelector(`[data-body="${b.dataset.sec}"]`);
+    const open=!body.hidden;body.hidden=open;b.querySelector('.cv').classList.toggle('cl',open);
+  });
+}
+
+// ── tick ───────────────────────────────────────────────────────────────────
+function step(){
+  S.cpu=walk(S.cpu,14,3,99);S.cput=walk(S.cput,3,42,92);S.cpuw=walk(S.cpuw,16,28,210);S.cpuc=walk(S.cpuc,.3,3.2,5.7);
+  S.threads=S.threads.map(v=>walk(v,34,0,100));
+  S.gpu=walk(S.gpu,16,2,99);S.gput=walk(S.gput,3,38,84);S.gpuw=walk(S.gpuw,30,25,440);S.gpuc=walk(S.gpuc,.12,.4,2.75);
+  S.vram=walk(S.vram,.7,3.1,23.2);S.gpuhs=Math.min(96,S.gput+9+Math.random()*4);
+  S.mem=walk(S.mem,.8,12,50);S.swap=walk(S.swap,.1,0,4.2);
+  S.dn=walk(S.dn,7,0,118);S.up=walk(S.up,1.6,0,26);
+  S.disk=walk(S.disk,220,0,3400);S.diskt=walk(S.diskt,1.2,36,68);
+  S.d2=walk(S.d2,90,0,1800);S.d2t=walk(S.d2t,1,34,58);
+}
+/* History is pushed here, not inside render, so the panel can be seeded with a
+   plausible past at boot — an unseeded buffer draws every trace as a flat line
+   for the first minute, which reads as "no data" rather than "idle". */
+function sample(){
+  hist('tray',S.cpu,22);hist('cpu',S.cpu);hist('gpu',S.gpu);hist('mem',S.mem);
+  hist('disk',S.disk);hist('d0r',S.disk*.6);hist('d0w',S.disk*.4);
+  hist('d1r',S.d2);hist('d1w',S.d2*.25);
+  hist('dn',S.dn);hist('up',S.up);
+}
+function tick(){step();sample();render()}
+
+const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v};
+const el=id=>document.getElementById(id);
+
+function render(){
+  // ── tray ──
+  set('t-cpu',f0(S.cpu)+'%');set('t-tmp',f0(S.cput)+'°');set('t-gpu',f0(S.gpu)+'%');set('t-net','↓'+f1(S.dn));
+  el('t-tmp').style.color=S.cput>=88?'var(--err)':S.cput>=80?'var(--warn)':'var(--text)';
+  area(el('tsp-f'),el('tsp-l'),H.tray,34,12);
+
+  // ── compact ──
+  set('c-cpu',f0(S.cpu));set('c-cpuw',f0(S.cpuw));set('c-cpuc',f1(S.cpuc));
+  tpill('c-cput',S.cput,80,88);
+  el('mt-cpu').style.width=S.cpu+'%';
+  set('c-gpu',f0(S.gpu));set('c-gpuw',f0(S.gpuw));set('c-vram',f1(S.vram));
+  tpill('c-gput',S.gput,78,86);
+  el('mt-gpu').style.width=S.gpu+'%';
+  set('c-mem',f1(S.mem));set('c-memp',f0(S.mem/64*100));set('c-swap',f1(S.swap));
+  el('mt-mem').style.width=(S.mem/64*100)+'%';
+  el('mt-cache').style.left=(S.mem/64*100)+'%';el('mt-cache').style.width=(S.cache/64*100)+'%';
+  set('c-disk',f0(S.disk));tpill('c-diskt',S.diskt,60,70);
+  set('c-dn',f1(S.dn));set('c-up',f1(S.up));set('c-netp',f0(S.dn/LINK*100));
+  el('mt-net').style.width=Math.min(100,S.dn/LINK*100)+'%';
+
+  const w=el('c-threads');
+  if(w.children.length!==16)w.innerHTML=S.threads.map(()=>'<i></i>').join('');
+  S.threads.forEach((v,i)=>{const b=w.children[i];b.style.height=Math.max(2,v/100*34)+'px';b.className=v>70?'hot':''});
+  area(el('sp-gpu-f'),el('sp-gpu'),H.gpu,96,34,[0,100]);
+  area(el('sp-mem-f'),el('sp-mem'),H.mem,96,34,[0,64]);
+  area(el('sp-disk-f'),el('sp-disk'),H.disk,96,34,[0,3400]);
+  // net scales to its own recent peak (floor 8 MB/S) — a 125 MB/S link ceiling
+  // renders ordinary browsing as a dead flat line. Link use stays on the meter.
+  const ncap=Math.max(8,Math.max(...H.dn,...H.up)*1.12);
+  mirror(el('sp-dn-f'),el('sp-dn'),H.dn,96,34,-1,ncap);
+  mirror(el('sp-up-f'),el('sp-up'),H.up,96,34,1,ncap);
+
+  // ── full ──
+  if(el('view-full').hidden)return;
+  const V={cpu:f0(S.cpu)+' %',cpuN:f0(S.cpu),cput:f0(S.cput)+' °C',cpuw:f0(S.cpuw)+' W',cpuc:f1(S.cpuc)+' GHz',
+  thrmax:'PEAK '+f0(Math.max(...S.threads))+' %',
+  gpu:f0(S.gpu)+' %',gpuN:f0(S.gpu),gpuw:f0(S.gpuw)+' W',gpuc:f1(S.gpuc)+' GHz',vramL:f1(S.vram)+' / 24 GB',
+  mem:f1(S.mem)+' GB',memN:f1(S.mem),memL:f1(S.mem)+' GB',freeL:f1(64-S.mem-S.cache)+' GB',swap:f1(S.swap)+' GB',
+  disk:f0(S.disk)+' MB/S',dr:f0(S.disk*.6)+' MB/S',dw:f0(S.disk*.4)+' MB/S',d2r:f0(S.d2)+' MB/S',d2w:f0(S.d2*.25)+' MB/S',
+  net:f1(S.dn)+' MB/S',dn:f1(S.dn)+' MB/S',up:f1(S.up)+' MB/S'};
+  document.querySelectorAll('#view-full [data-v]').forEach(e=>{const v=V[e.dataset.v];if(v!==undefined)e.textContent=v});
+  document.querySelectorAll('#view-full [data-s]').forEach(e=>{const v=V[e.dataset.s];if(v!==undefined)e.textContent=v});
+
+  const BAR={cput:S.cput/100,cpuw:S.cpuw/230,cpuc:S.cpuc/5.7,gpuw:S.gpuw/450,gpuc:S.gpuc/2.8,
+  vram:S.vram/24,mem:S.mem/64,cache:S.cache/64,swap:S.swap/8};
+  document.querySelectorAll('#view-full [data-bar]').forEach(e=>{const f=BAR[e.dataset.bar];if(f!==undefined)e.style.width=(Math.max(0,Math.min(1,f))*100)+'%'});
+
+  setRing('r-cput',(S.cput-30)/70,tempCol(S.cput,80,88),f0(S.cput)+'°');
+  setRing('r-cpuw',S.cpuw/230,'var(--acc)',f0(S.cpuw));
+  setRing('r-gput',(S.gput-30)/70,tempCol(S.gput,78,86),f0(S.gput)+'°');
+  setRing('r-gpuhs',(S.gpuhs-30)/70,tempCol(S.gpuhs,88,95),f0(S.gpuhs)+'°');
+  setRing('r-memp',S.mem/64,'var(--acc)',f0(S.mem/64*100)+'%');
+  tpill('d0t',S.diskt,60,70);tpill('d1t',S.d2t,60,70);tpill('d2t',34,60,70);
+
+  const fw=el('f-wall');
+  if(fw){
+    if(fw.children.length!==16)fw.innerHTML=S.threads.map(()=>'<i></i>').join('');
+    S.threads.forEach((v,i)=>{const b=fw.children[i];b.style.height=Math.max(2,v/100*34)+'px';b.className=v>70?'hot':''});
+  }
+  area(el('f-cpu-f'),el('f-cpu-l'),H.cpu,120,40,[0,100]);
+  area(el('f-gpu-f'),el('f-gpu-l'),H.gpu,120,40,[0,100]);
+  area(el('f-mem-f'),el('f-mem-l'),H.mem,120,40,[0,64]);
+  const c0=Math.max(40,Math.max(...H.d0r,...H.d0w)*1.12);
+  mirror(el('m-d0r-f'),el('m-d0r-l'),H.d0r,120,30,-1,c0);
+  mirror(el('m-d0w-f'),el('m-d0w-l'),H.d0w,120,30,1,c0);
+  const c1=Math.max(40,Math.max(...H.d1r,...H.d1w)*1.12);
+  mirror(el('m-d1r-f'),el('m-d1r-l'),H.d1r,120,30,-1,c1);
+  mirror(el('m-d1w-f'),el('m-d1w-l'),H.d1w,120,30,1,c1);
+  mirror(el('f-dn-f'),el('f-dn-l'),H.dn,116,44,-1,ncap);
+  mirror(el('f-up-f'),el('f-up-l'),H.up,116,44,1,ncap);
+}
+
+// ── controls ───────────────────────────────────────────────────────────────
+let mode='compact',settings=false;
+function setMode(m){
+  mode=m;settings=false;
+  el('m-settings').setAttribute('aria-pressed','false');
+  el('view-settings').hidden=true;
+  el('m-compact').setAttribute('aria-pressed',m==='compact');
+  el('m-full').setAttribute('aria-pressed',m==='full');
+  el('view-compact').hidden=m!=='compact';
+  el('view-full').hidden=m!=='full';
+  el('hostline').textContent='WORKSTATION · UP 4D 06:12 · '+(m==='full'?'32':'14')+' SENSORS';
+  try{localStorage.setItem('mantamon.mode',m)}catch(e){}
+  render();
+}
+function toggleSettings(){
+  settings=!settings;
+  el('m-settings').setAttribute('aria-pressed',String(settings));
+  el('view-settings').hidden=!settings;
+  el('view-compact').hidden=settings||mode!=='compact';
+  el('view-full').hidden=settings||mode!=='full';
+  el('m-compact').setAttribute('aria-pressed',String(!settings&&mode==='compact'));
+  el('m-full').setAttribute('aria-pressed',String(!settings&&mode==='full'));
+  el('hostline').textContent=settings?'SETTINGS':'WORKSTATION · UP 4D 06:12 · '+(mode==='full'?'32':'14')+' SENSORS';
+}
+el('m-settings').onclick=toggleSettings;
+el('m-compact').onclick=()=>setMode('compact');
+el('m-full').onclick=()=>setMode('full');
+
+const sw=el('sw-manta');
+function setSend(on){
+  sw.setAttribute('aria-pressed',String(on));
+  el('t-pip').className='pip'+(on?'':' off');
+  el('t-host').style.opacity=on?'1':'.5';
+  el('sw-note').textContent=on?'ON · CPU · GPU · TEMP STREAMING AT 1 HZ':'OFF · PAD DASHBOARD SHOWS ITS OWN TELEMETRY';
+  try{localStorage.setItem('mantamon.send',on?'1':'0')}catch(e){}
+}
+sw.onclick=()=>setSend(sw.getAttribute('aria-pressed')!=='true');
+
+let timer=null;
+function setPoll(v){
+  document.querySelectorAll('.poll button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.ms===v)));
+  if(timer)clearInterval(timer);timer=setInterval(tick,v);
+  try{localStorage.setItem('mantamon.poll',String(v))}catch(e){}
+}
+document.querySelectorAll('.poll button').forEach(b=>b.onclick=()=>setPoll(+b.dataset.ms));
+
+// ── theme ─────────────────────────────────────────────────────────────────
+// Same base + accent model as the pad (os/theme.jsx): three bases, seven
+// accents, MONO resolving to the base's own foreground. Flat fills only.
+const BASES={
+  oceanic:{bg:'#021D48',panel:'#04244F',panelHi:'#062A5A',raised:'#083166',border:'#123E7A',borderHi:'#2A5C9E',text:'#F2F5FA',dim:'#AEC4E0',faint:'#6E90BD',desk:'#010B1C',desk2:'#062A5A',light:false},
+  black:{bg:'#0A0A0A',panel:'#151515',panelHi:'#1F1F1F',raised:'#282828',border:'#2B2B2B',borderHi:'#484848',text:'#F2F2F2',dim:'#8F8F8F',faint:'#575757',desk:'#000000',desk2:'#1C1C1C',light:false},
+  white:{bg:'#F2F1ED',panel:'#E7E6E1',panelHi:'#DDDBD4',raised:'#D2D0C8',border:'#C4C2B9',borderHi:'#9C9A90',text:'#131313',dim:'#5C5B55',faint:'#93918A',desk:'#DCDAD3',desk2:'#F6F5F1',light:true},
+};
+const ACCENTS=[{id:'mono',name:'MONO',sw:null},{id:'lime',name:'LIME',sw:'#C8F135'},{id:'orange',name:'ORANGE',sw:'#FF7A1A'},
+{id:'red',name:'RED',sw:'#FF3B47'},{id:'blue',name:'BLUE',sw:'#3AA0FF'},{id:'aqua',name:'LAGOON',sw:'#34E2C4'},{id:'violet',name:'VIOLET',sw:'#A78BFF'}];
+const rgbOf=h=>{const n=parseInt(h.slice(1),16);return [n>>16&255,n>>8&255,n&255]};
+const rgbaOf=(h,a)=>{const [r,g,b]=rgbOf(h);return `rgba(${r},${g},${b},${a})`};
+let TH={base:'oceanic',accent:'lime'};
+function applyTheme(){
+  const c=BASES[TH.base]||BASES.oceanic;
+  const a=ACCENTS.find(x=>x.id===TH.accent)||ACCENTS[1];
+  const acc=a.sw||c.text;
+  const onAcc=a.sw?'#0A0A0A':(c.light?'#F2F1ED':'#0A0A0A');
+  const r=document.documentElement.style;
+  Object.entries({bg:c.bg,panel:c.panel,panelHi:c.panelHi,raised:c.raised,border:c.border,borderHi:c.borderHi,
+  text:c.text,dim:c.dim,faint:c.faint,desk:c.desk,desk2:c.desk2}).forEach(([k,v])=>r.setProperty('--'+k,v));
+  r.setProperty('--acc',acc);r.setProperty('--onAcc',onAcc);
+  r.setProperty('--accF',rgbaOf(acc,c.light?.22:.17));
+  r.setProperty('--accF2',rgbaOf(acc,c.light?.16:.12));
+  r.setProperty('--okF',rgbaOf('#38D1BA',c.light?.24:.2));
+  r.setProperty('--barBg',rgbaOf(c.bg,.84));
+  document.querySelectorAll('#bases button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.b===TH.base)));
+  document.querySelectorAll('#accents button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.a===TH.accent)));
+  const nm=el('accname');if(nm)nm.textContent=a.name;
+  try{localStorage.setItem('mantamon.theme',JSON.stringify(TH))}catch(e){}
+  render();
+}
+function buildBench(){
+  el('bases').innerHTML=Object.keys(BASES).map(b=>`<button data-b="${b}" aria-pressed="false">${b.toUpperCase()}</button>`).join('');
+  el('accents').innerHTML=ACCENTS.map(a=>`<button data-a="${a.id}" title="${a.name}" aria-pressed="false" style="background:${a.sw||'var(--text)'}"></button>`).join('');
+  document.querySelectorAll('#bases button').forEach(b=>b.onclick=()=>{TH.base=b.dataset.b;applyTheme()});
+  document.querySelectorAll('#accents button').forEach(b=>b.onclick=()=>{TH.accent=b.dataset.a;applyTheme()});
+}
+
+buildFull();
+for(let i=0;i<44;i++){step();sample()}          // seed a plausible last ~44 samples
+let sv={};try{sv={m:localStorage.getItem('mantamon.mode'),s:localStorage.getItem('mantamon.send'),p:localStorage.getItem('mantamon.poll')}}catch(e){}
+setMode(sv.m==='full'?'full':'compact');
+setSend(sv.s==='1');
+setPoll(sv.p?+sv.p:1000);
+buildBench();
+try{const t=JSON.parse(localStorage.getItem('mantamon.theme'));if(t&&BASES[t.base])TH=t}catch(e){}
+applyTheme();
+render();
+</script>
+</body>
+</html>

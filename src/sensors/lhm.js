@@ -1,0 +1,171 @@
+'use strict';
+// LibreHardwareMonitor manager: launches the bundled portable copy (its
+// remote web server is pre-configured on :8085) and parses /data.json.
+// Everything here returns null when a sensor is absent — the UI renders "—".
+const { spawn, execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+
+const PORT = 8085;
+const LHM_DIR = path.join(__dirname, '..', '..', 'lhm');
+const LHM_EXE = path.join(LHM_DIR, 'LibreHardwareMonitor.exe');
+
+function fetchJson(url, timeoutMs = 1500) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs }, res => {
+      let body = '';
+      res.on('data', d => (body += d));
+      res.on('end', () => {
+        try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+
+// "45.3 °C" / "1,234.5 MHz" / "12.3 KB/s" -> number in canonical unit
+// (°C, W, GHz, %, GB, MB/s). Returns null on "-" or unparsable.
+function parseValue(str) {
+  if (typeof str !== 'string') return null;
+  const m = str.replace(/,/g, '').match(/(-?\d+(?:\.\d+)?)\s*(.*)/);
+  if (!m) return null;
+  let v = parseFloat(m[1]);
+  const unit = m[2].trim();
+  switch (unit) {
+    case 'MHz': return v / 1000;          // -> GHz
+    case 'GHz': return v;
+    case 'KB/s': return v / 1024;         // -> MB/s
+    case 'MB/s': return v;
+    case 'GB/s': return v * 1024;
+    case 'MB': return v / 1024;           // -> GB
+    case 'GB': return v;
+    default: return v;                    // °C, W, %, V, RPM...
+  }
+}
+
+// Flatten data.json into [{hwType, hwName, category, name, value}]
+function flatten(node, out, hw, category) {
+  const img = node.ImageURL || '';
+  let nextHw = hw, nextCat = category;
+  const gpuMatch = img.match(/(nvidia|ati|amd|intel)\.png/);
+  if (/cpu\.png/.test(img)) nextHw = { type: 'cpu', name: node.Text };
+  else if (gpuMatch) nextHw = { type: 'gpu', name: node.Text, vendor: gpuMatch[1] === 'ati' ? 'amd' : gpuMatch[1] };
+  else if (/(hdd|nvme|ssd)\.png/.test(img)) nextHw = { type: 'storage', name: node.Text };
+  else if (/nic\.png/.test(img)) nextHw = { type: 'nic', name: node.Text };
+  else if (/ram\.png/.test(img)) nextHw = { type: 'ram', name: node.Text };
+  else if (/mainboard\.png|chip\.png/.test(img)) nextHw = { type: 'board', name: node.Text };
+
+  if (node.Children && node.Children.length) {
+    // category nodes are the unnamed grouping level ("Temperatures", "Load"...)
+    const isCategory = !node.ImageURL || /transparent|category/.test(img) ||
+      ['Temperatures', 'Load', 'Powers', 'Clocks', 'Data', 'Throughput', 'Levels', 'Factors', 'Fans', 'Voltages', 'Controls'].includes(node.Text);
+    if (isCategory && nextHw === hw) nextCat = node.Text;
+    for (const c of node.Children) flatten(c, out, nextHw, nextCat);
+  } else if (nextHw && node.Value !== undefined) {
+    out.push({
+      hwType: nextHw.type, hwName: nextHw.name, hwVendor: nextHw.vendor || null,
+      category: nextCat || '', name: node.Text,
+      value: parseValue(node.Value), raw: node.Value,
+    });
+  }
+  return out;
+}
+
+const pick = (sensors, filter) => {
+  const s = sensors.find(filter);
+  return s && s.value !== null && s.value !== undefined ? s.value : null;
+};
+
+class Lhm {
+  constructor() {
+    this.available = false;
+    this.startedByUs = false;
+    this.lastError = null;
+    this.lastSensors = [];
+    this.lastOk = 0;
+  }
+
+  async probe() {
+    try { await fetchJson(`http://127.0.0.1:${PORT}/data.json`, 800); return true; }
+    catch (e) { return false; }
+  }
+
+  // Add start-minimized / minimize-to-tray keys so the spawned instance
+  // never flashes a window. Harmless if the keys already exist.
+  patchConfig() {
+    try {
+      const cfg = path.join(LHM_DIR, 'LibreHardwareMonitor.config');
+      let xml = fs.readFileSync(cfg, 'utf8');
+      const want = {
+        startMinMenuItem: 'true',
+        minTrayMenuItem: 'true',
+        minCloseMenuItem: 'true',
+        runWebServerMenuItem: 'true',
+        listenerPort: String(PORT),
+      };
+      for (const [k, v] of Object.entries(want)) {
+        const re = new RegExp(`<add key="${k}" value="[^"]*"`);
+        if (re.test(xml)) xml = xml.replace(re, `<add key="${k}" value="${v}"`);
+        else xml = xml.replace(/<\/appSettings>/, `    <add key="${k}" value="${v}" />\n  </appSettings>`);
+      }
+      fs.writeFileSync(cfg, xml);
+    } catch (e) { console.error('lhm config patch failed:', e.message); }
+  }
+
+  async start() {
+    if (process.platform !== 'win32') return false;
+    if (await this.probe()) { this.available = true; return true; } // already running
+    if (!fs.existsSync(LHM_EXE)) { this.lastError = 'lhm bundle missing'; return false; }
+    this.patchConfig();
+    try {
+      const child = spawn(LHM_EXE, [], { cwd: LHM_DIR, detached: true, stdio: 'ignore' });
+      child.on('error', () => {});
+      child.unref();
+      this.startedByUs = true;
+    } catch (e) {
+      this.lastError = e.message;
+    }
+    // If plain spawn failed (elevation required), go through ShellExecute/runas.
+    // One UAC prompt on first launch — same behavior as the original sender.
+    if (!(await this.waitUp(4000))) {
+      try {
+        execFile('powershell', ['-NoProfile', '-Command',
+          `Start-Process -FilePath '${LHM_EXE.replace(/'/g, "''")}' -WorkingDirectory '${LHM_DIR.replace(/'/g, "''")}' -Verb RunAs -WindowStyle Hidden`],
+          () => {});
+        this.startedByUs = true;
+      } catch (e) { this.lastError = e.message; }
+      await this.waitUp(30000); // user may take a while to answer UAC
+    }
+    this.available = await this.probe();
+    return this.available;
+  }
+
+  async waitUp(ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await this.probe()) return true;
+      await new Promise(r => setTimeout(r, 700));
+    }
+    return false;
+  }
+
+  async read() {
+    try {
+      // data.json can take seconds to build under full CPU load — be patient
+      const tree = await fetchJson(`http://127.0.0.1:${PORT}/data.json`, 5000);
+      this.available = true;
+      this.lastSensors = flatten(tree, [], null, null);
+      this.lastOk = Date.now();
+      return this.lastSensors;
+    } catch (e) {
+      // tolerate one slow/missed read; blank out after 5 s of silence
+      if (Date.now() - this.lastOk < 5000) return this.lastSensors;
+      this.available = false;
+      return [];
+    }
+  }
+}
+
+module.exports = { Lhm, pick };

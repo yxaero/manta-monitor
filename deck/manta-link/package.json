@@ -1,0 +1,20 @@
+{
+  "name": "manta-link",
+  "version": "0.1.0",
+  "description": "Genki Manta telemetry link for Steam Deck (Decky plugin)",
+  "type": "module",
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "rollup -c -w"
+  },
+  "devDependencies": {
+    "@decky/api": "^1.1.1",
+    "@decky/rollup": "^1.0.1",
+    "@decky/ui": "^4.7.1",
+    "@types/react": "^18.3.3",
+    "react": "^18.3.1",
+    "rollup": "^4.22.0",
+    "typescript": "^5.5.0"
+  },
+  "pnpm": {}
+}

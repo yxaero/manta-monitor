@@ -1,0 +1,259 @@
+'use strict';
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Settings } = require('./settings');
+const { createProvider } = require('./sensors');
+const { MantaLink } = require('./manta-link');
+const { FpsClient } = require('./fps-client');
+const { encodePng } = require('./png');
+const { spawn } = require('child_process');
+
+const SIM = process.argv.includes('--sim');
+const SCREENSHOT = process.argv.includes('--screenshot');
+const PANEL_W = 392;
+const PANEL_MAX_H = 720;
+
+// a closed/redirected stdout must never crash a tray app over a log line
+process.stdout && process.stdout.on('error', () => {});
+process.stderr && process.stderr.on('error', () => {});
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);   // quit is async; don't let the rest of boot run
+}
+
+let tray = null, panel = null;
+let settings, provider, link, fpsClient;
+let latest = null;
+let sampleTimer = null;
+const trayHist = [];        // short CPU history for the tray icon bars
+
+// ── tray icon: live CPU bar wall, dot when the Manta link is armed ──────────
+const ACCENT_RGB = {
+  mono: [242, 245, 250], lime: [200, 241, 53], orange: [255, 122, 26],
+  red: [255, 59, 71], blue: [58, 160, 255], aqua: [52, 226, 196], violet: [167, 139, 255],
+};
+function drawTrayIcon() {
+  const W = 32, H = 32;
+  const img = Buffer.alloc(W * H * 4);           // transparent
+  const acc = ACCENT_RGB[settings.get('theme').accent] || ACCENT_RGB.lime;
+  const px = (x, y, r, g, b, a) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const i = (y * W + x) * 4;
+    img[i] = r; img[i + 1] = g; img[i + 2] = b; img[i + 3] = a;
+  };
+  // 8 bars, 3px wide + 1px gap, baseline y=29
+  const bars = trayHist.slice(-8);
+  while (bars.length < 8) bars.unshift(0);
+  bars.forEach((v, bi) => {
+    const h = Math.max(2, Math.round((v / 100) * 26));
+    const hot = v > 70;
+    for (let x = bi * 4; x < bi * 4 + 3; x++)
+      for (let y = 29 - h; y <= 29; y++)
+        px(x, y, ...(hot ? acc : [140, 150, 165]), 255);
+  });
+  // armed+connected pip, top-right
+  const st = link ? link.status() : {};
+  if (st.armed) {
+    const [r, g, b] = st.connected ? acc : [255, 194, 77];
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++)
+      if (dx * dx + dy * dy <= 5) px(27 + dx, 4 + dy, r, g, b, 255);
+  }
+  return nativeImage.createFromBuffer(encodePng(W, H, img), { scaleFactor: 2 });
+}
+
+function fmtUptime(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return `UP ${d}D ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function updateTray() {
+  if (!tray || !latest) return;
+  tray.setImage(drawTrayIcon());
+  const s = latest;
+  const f = (v, suf) => (v === null || v === undefined ? '—' : Math.round(v) + suf);
+  const net = s.net[0] || {};
+  const st = link.status();
+  // macOS menu bar renders live text beside the icon (brief §1 tray glyphs)
+  if (process.platform === 'darwin') {
+    tray.setTitle(` ${f(s.cpu.load, '%')} ${f(s.cpu.temp, '°')}`, { fontType: 'monospacedDigit' });
+  }
+  tray.setToolTip(
+    `Manta Monitor — ${s.host.name}\n` +
+    `CPU ${f(s.cpu.load, '%')} · ${f(s.cpu.temp, '°C')} · GPU ${f(s.gpu.load, '%')}` +
+    (s.fps ? ` · FPS ${Math.round(s.fps.value)}` : '') + `\n` +
+    `NET ↓ ${net.down ?? '—'} MB/s · MANTA ${st.armed ? (st.connected ? 'ON' : 'ON · NO DEVICE') : 'OFF'}`
+  );
+}
+
+// ── panel window ─────────────────────────────────────────────────────────────
+function createPanel() {
+  panel = new BrowserWindow({
+    width: PANEL_W + 24, height: 560,      // margin for shadow + notch
+    frame: false, transparent: true, resizable: false, movable: false,
+    show: false, skipTaskbar: true, alwaysOnTop: true, fullscreenable: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: false,
+    },
+  });
+  panel.loadFile(path.join(__dirname, '..', 'ui', 'index.html'));
+  panel.on('blur', () => { if (!SCREENSHOT && !panel.webContents.isDevToolsOpened()) panel.hide(); });
+}
+
+function positionPanel() {
+  const tb = tray.getBounds();
+  const wa = screen.getDisplayMatching(tb).workArea;
+  const [w, h] = panel.getSize();
+  const trayCx = tb.x + tb.width / 2;
+  let x = Math.round(trayCx - w + 60);
+  x = Math.max(wa.x, Math.min(x, wa.x + wa.width - w));
+  // Windows/Linux tray at the bottom → panel above the tray, notch below.
+  // macOS menu bar at the top → panel under it, notch on top.
+  const below = tb.y < wa.y + wa.height / 2;
+  const y = below ? tb.y + tb.height + 8 : tb.y - h - 8;
+  panel.setPosition(x, Math.max(wa.y, y));
+  panel.webContents.send('placement', {
+    notch: below ? 'top' : 'bottom',
+    notchX: Math.round(trayCx - x),
+  });
+}
+
+function togglePanel() {
+  if (panel.isVisible()) { panel.hide(); return; }
+  positionPanel();
+  panel.show();
+  panel.focus();
+}
+
+// ── sampling ─────────────────────────────────────────────────────────────────
+let ticking = false;
+async function tick() {
+  if (ticking) return;         // a slow sensor read must not stack ticks
+  ticking = true;
+  try {
+    latest = await provider.snapshot();
+  } catch (e) { console.error('snapshot failed:', e.message); return; }
+  finally { ticking = false; }
+  // frame data rides alongside the sensor snapshot (separate collectors,
+  // one merged state — data-collection.md §1); sim provider brings its own
+  if (!SIM) {
+    latest.fps = fpsClient ? fpsClient.sample() : null;
+    latest.fpsSvc = fpsClient ? fpsClient.status().connected : false;
+  }
+  trayHist.push(latest.cpu.load || 0);
+  if (trayHist.length > 8) trayHist.shift();
+  link.update(latest);
+  updateTray();
+  if (panel && !panel.isDestroyed()) panel.webContents.send('sample', latest);
+}
+
+function setPoll(ms) {
+  if (sampleTimer) clearInterval(sampleTimer);
+  sampleTimer = setInterval(tick, ms);
+}
+
+// ── IPC ──────────────────────────────────────────────────────────────────────
+ipcMain.handle('init', () => ({
+  settings: settings.get(),
+  simulated: SIM,
+  platform: process.platform,
+  link: link.status(),
+  launchAtLogin: app.getLoginItemSettings().openAtLogin,
+  latest,
+}));
+
+ipcMain.handle('set', (_e, key, value) => {
+  switch (key) {
+    case 'pollMs': settings.set('pollMs', value); setPoll(value); break;
+    case 'send': settings.set('send', value); link.setArmed(value); updateTray(); break;
+    case 'mode': settings.set('mode', value); break;
+    case 'theme': settings.set('theme', value); updateTray(); break;
+    case 'launchAtLogin':
+      settings.set('launchAtLogin', value);
+      app.setLoginItemSettings({ openAtLogin: value, args: [] });
+      break;
+    case 'installFps': {
+      if (process.platform !== 'win32') break;   // service is the Windows FPS path only
+      // one-time elevated install of the FPS service (UAC prompt)
+      const script = path.join(__dirname, '..', 'scripts', 'install-fps-service.ps1');
+      spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script],
+        { detached: true, stdio: 'ignore' }).unref();
+      break;
+    }
+  }
+  return settings.get();
+});
+
+ipcMain.on('panel:resize', (_e, h) => {
+  if (!panel) return;
+  const clamped = Math.min(PANEL_MAX_H, Math.max(120, Math.ceil(h) + 24));
+  const [w] = panel.getSize();
+  if (SCREENSHOT) console.log('RESIZE req', h, '->', clamped);
+  // transparent non-resizable windows ignore setSize on Windows — toggle around it
+  panel.setResizable(true);
+  panel.setSize(w, clamped);
+  panel.setResizable(false);
+  if (panel.isVisible() && !SCREENSHOT) positionPanel();
+});
+
+// ── screenshot self-check (--screenshot) ────────────────────────────────────
+async function screenshotRun() {
+  const outDir = process.env.MANTA_SHOT_DIR || app.getPath('temp');
+  await panel.webContents.executeJavaScript(`document.getElementById('m-compact').click()`);
+  const shot = async name => {
+    const img = await panel.webContents.capturePage();
+    const f = path.join(outDir, `manta-${name}.png`);
+    fs.writeFileSync(f, img.toPNG());
+    console.log('SHOT', f, 'size', panel.getSize().join('x'));
+  };
+  panel.setPosition(40, 40); panel.show();
+  await new Promise(r => setTimeout(r, 3500));
+  await shot('compact');
+  await panel.webContents.executeJavaScript(`document.getElementById('m-full').click()`);
+  await new Promise(r => setTimeout(r, 1200));
+  await shot('full');
+  await panel.webContents.executeJavaScript(`document.getElementById('m-settings').click()`);
+  await new Promise(r => setTimeout(r, 800));
+  await shot('settings');
+  app.quit();
+}
+
+// ── boot ─────────────────────────────────────────────────────────────────────
+app.whenReady().then(async () => {
+  settings = new Settings(app.getPath('userData'));
+  provider = createProvider({ sim: SIM });
+  link = new MantaLink(st => {
+    if (panel && !panel.isDestroyed()) panel.webContents.send('link', st);
+    updateTray();
+  }, { vid: settings.get('mantaVid'), pid: settings.get('mantaPid') });
+
+  if (process.platform === 'darwin' && app.dock) app.dock.hide();   // menu-bar-only app
+  if (!SIM) { fpsClient = new FpsClient(); fpsClient.start(); }
+  createPanel();
+  tray = new Tray(drawTrayIcon());
+  tray.setToolTip('Manta Monitor');
+  tray.on('click', togglePanel);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open panel', click: togglePanel },
+    { type: 'separator' },
+    { label: 'Quit Manta Monitor', click: () => app.quit() },
+  ]));
+
+  await provider.init();
+  await tick();
+  setPoll(settings.get('pollMs'));
+  if (settings.get('send')) link.setArmed(true);
+
+  if (SCREENSHOT) screenshotRun().catch(e => { console.error(e); app.quit(); });
+});
+
+app.on('second-instance', () => { if (panel && tray) togglePanel(); });
+app.on('window-all-closed', () => { /* tray app: keep running */ });
+app.on('before-quit', () => {
+  if (sampleTimer) clearInterval(sampleTimer);
+  link && link.dispose();
+  fpsClient && fpsClient.dispose();
+  provider && provider.dispose();
+});
