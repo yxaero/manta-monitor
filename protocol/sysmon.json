@@ -1,0 +1,35 @@
+{
+  "$comment": "Machine-readable SYSMON field table. Normative prose: protocol/sysmon-v1.md",
+  "version": 1,
+  "reportLength": 64,
+  "reportId": 241,
+  "header": [
+    { "offset": 0, "name": "reportId", "value": 241, "hex": "0xF1" },
+    { "offset": 1, "name": "cmd",       "value": 1,   "hex": "0x01" },
+    { "offset": 2, "name": "payloadVer","value": 1,   "hex": "0x01" }
+  ],
+  "encoding": {
+    "type": "u8",
+    "noData": 0,
+    "saturate": 255,
+    "rounding": "half-up, then clamp to [0,255]",
+    "$comment": "0 means NO DATA, not zero. 255 means '>= 255'. A genuine reading of 0 is therefore indistinguishable from absent - see sysmon-v1.md 'Known gaps'."
+  },
+  "page0": [
+    { "offset": 3, "name": "cpuLoad",  "unit": "%",  "source": "cpu.load" },
+    { "offset": 4, "name": "gpuLoad",  "unit": "%",  "source": "gpu.load" },
+    { "offset": 5, "name": "ramUsed",  "unit": "%",  "source": "mem.used / mem.total * 100" },
+    { "offset": 6, "name": "vramUsed", "unit": "%",  "source": "gpu.vramUsed / gpu.vramTotal * 100" },
+    { "offset": 7, "name": "cpuTemp",  "unit": "degC", "source": "cpu.temp" },
+    { "offset": 8, "name": "fps",      "unit": "fps",  "source": "fps.value" },
+    { "offset": 9, "name": "gpuTemp",  "unit": "degC", "source": "gpu.temp",
+      "$comment": "SYSMON_EXPAND_CN.md 3 - the zero-protocol-change expansion at P+7" }
+  ],
+  "reserved": { "from": 10, "to": 63, "value": 0 },
+  "pagesNotYetImplemented": {
+    "$comment": "Blocked on the factory answering SYSMON_EXPAND_CN.md 9.1 - does TL pass bytes [2..8] through verbatim? Until then these are collected but cannot reach the pad.",
+    "page1": ["cpuPower", "gpuPower", "cpuClock", "gpuClock", "fan"],
+    "page2": ["low1Fps", "frameTime", "battery"],
+    "page3": ["netDown", "netUp"]
+  }
+}

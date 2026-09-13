@@ -101,6 +101,17 @@ No cross-process present-event API. Metal HUD (`MTL_HUD_ENABLED=1`) is display-o
 Both host agents converge on the same device protocol, defined once in `/protocol` and consumed by host and firmware code.
 
 - **Interface:** vendor-defined usage page (`0xFF00`), its own HID interface on the composite device → driverless on Windows/Linux/macOS, coexists with any existing HID functions (e.g., gamepad).
+> **⚠ SUPERSEDED.** The byte table below was never implemented. Both shipping
+> encoders (`src/manta-link.js`, `deck/manta-link/main.py`) send the 64-byte
+> `F1 01 01 …` page-0 layout instead. The normative definition is
+> [`protocol/sysmon-v1.md`](protocol/sysmon-v1.md), with golden vectors in
+> `protocol/test-vectors.json` enforced in CI. The table is kept only as a
+> record of what was originally proposed to the factory — note it carried a
+> sequence counter and a staleness flag, both of which the real format lacks
+> and both of which are worth re-raising.
+>
+> The rest of this document (§2–§4, on *collection*) remains accurate.
+
 - **Report (host → device), example layout, little-endian:**
 
 | Offset | Field | Type | Unit |

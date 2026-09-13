@@ -5,13 +5,15 @@
   "description": "Cross-platform hardware monitor tray app with telemetry streaming to a Genki Manta controller",
   "main": "src/main.js",
   "author": "Genki",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "scripts": {
     "start": "electron .",
     "sim": "electron . --sim",
     "shot": "electron . --sim --screenshot",
     "fps-service": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-fps-service.ps1",
-    "fps-service-remove": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-fps-service.ps1"
+    "fps-service-remove": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-fps-service.ps1",
+    "check:protocol": "node scripts/check-protocol.js",
+    "test": "node scripts/check-protocol.js"
   },
   "devDependencies": {
     "electron": "^33.2.0"

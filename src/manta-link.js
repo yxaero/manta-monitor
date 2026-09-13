@@ -22,6 +22,25 @@ const SEND_HZ_MS = 1000;
 const clampByte = v => (v === null || v === undefined || Number.isNaN(v))
   ? 0 : Math.max(0, Math.min(255, Math.round(v)));
 
+// Encode one SYSMON page-0 frame from a provider snapshot.
+//
+// Pure and exported so protocol/ conformance tests exercise the exact code the
+// app ships, rather than a copy that can drift. The Deck plugin has its own
+// encoder in another language; both are held to protocol/test-vectors.json.
+// Normative spec: protocol/sysmon-v1.md
+function encodeSysmon(s) {
+  const buf = Buffer.alloc(64);
+  buf[0] = REPORT_ID; buf[1] = 0x01; buf[2] = 0x01;
+  buf[3] = clampByte(s.cpu.load);
+  buf[4] = clampByte(s.gpu.load);
+  buf[5] = clampByte(s.mem.total ? (s.mem.used / s.mem.total) * 100 : null);
+  buf[6] = clampByte(s.gpu.vramTotal ? (s.gpu.vramUsed / s.gpu.vramTotal) * 100 : null);
+  buf[7] = clampByte(s.cpu.temp);
+  buf[8] = clampByte(s.fps ? s.fps.value : null); // 255 = "≥255", 0 = no data
+  buf[9] = clampByte(s.gpu.temp);
+  return buf;
+}
+
 class MantaLink {
   constructor(onStatus, opts = {}) {
     this.onStatus = onStatus;    // ({armed, connected, count}) => void
@@ -92,16 +111,7 @@ class MantaLink {
     this.rescan();
     const s = this.latest;
     if (!s || !this.devs.size) return;
-    const buf = Buffer.alloc(64);
-    buf[0] = REPORT_ID; buf[1] = 0x01; buf[2] = 0x01;
-    buf[3] = clampByte(s.cpu.load);
-    buf[4] = clampByte(s.gpu.load);
-    buf[5] = clampByte(s.mem.total ? (s.mem.used / s.mem.total) * 100 : null);
-    buf[6] = clampByte(s.gpu.vramTotal ? (s.gpu.vramUsed / s.gpu.vramTotal) * 100 : null);
-    buf[7] = clampByte(s.cpu.temp);
-    buf[8] = clampByte(s.fps ? s.fps.value : null); // 255 = "≥255", 0 = no data
-    buf[9] = clampByte(s.gpu.temp);
-    const arr = Array.from(buf);
+    const arr = Array.from(encodeSysmon(s));
     for (const [p, dev] of this.devs) {
       try { dev.write(arr); }
       catch (e) { this.dropOne(p); }  // unplugged / mode switch — rescan next tick
@@ -111,4 +121,4 @@ class MantaLink {
   dispose() { this.setArmed(false); }
 }
 
-module.exports = { MantaLink };
+module.exports = { MantaLink, encodeSysmon };

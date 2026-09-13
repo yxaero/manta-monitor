@@ -1,0 +1,59 @@
+{
+  "$comment": "Golden snapshot -> frame pairs. Every SYSMON encoder in every language MUST reproduce these byte for byte. Authored from protocol/sysmon-v1.md, NOT generated from an implementation - a vector generated from the code it tests proves nothing. 'expect' is the first 10 bytes as hex; bytes 10..63 must all be zero.",
+  "vectors": [
+    {
+      "name": "nominal",
+      "why": "ordinary gaming load, every field present",
+      "snapshot": { "cpu": { "load": 42, "temp": 55 }, "gpu": { "load": 17, "temp": 61, "vramUsed": 2.4, "vramTotal": 8 }, "mem": { "used": 16, "total": 32 }, "fps": { "value": 144 } },
+      "expect": "f1 01 01 2a 11 32 1e 37 90 3d"
+    },
+    {
+      "name": "all-absent",
+      "why": "no sensor readable at all - every payload byte must be 0 (no data), never a fabricated value",
+      "snapshot": { "cpu": { "load": null, "temp": null }, "gpu": { "load": null, "temp": null, "vramUsed": null, "vramTotal": null }, "mem": { "used": null, "total": null }, "fps": null },
+      "expect": "f1 01 01 00 00 00 00 00 00 00"
+    },
+    {
+      "name": "fps-saturates",
+      "why": "312 fps exceeds u8 - must clamp to 255 (>=255), not wrap to 56",
+      "snapshot": { "cpu": { "load": 50, "temp": null }, "gpu": { "load": null, "temp": null, "vramUsed": null, "vramTotal": null }, "mem": { "used": null, "total": null }, "fps": { "value": 312 } },
+      "expect": "f1 01 01 32 00 00 00 00 ff 00"
+    },
+    {
+      "name": "rounding-half-up",
+      "why": "42.5 -> 43, 17.4 -> 17, 54.6 -> 55. Guards against truncation.",
+      "snapshot": { "cpu": { "load": 42.5, "temp": 54.6 }, "gpu": { "load": 17.4, "temp": null, "vramUsed": null, "vramTotal": null }, "mem": { "used": null, "total": null }, "fps": null },
+      "expect": "f1 01 01 2b 11 00 00 37 00 00"
+    },
+    {
+      "name": "negative-and-nan-clamp",
+      "why": "a bad sensor read must not produce a wild byte",
+      "snapshot": { "cpu": { "load": -5, "temp": null }, "gpu": { "load": null, "temp": null, "vramUsed": null, "vramTotal": null }, "mem": { "used": null, "total": null }, "fps": null },
+      "expect": "f1 01 01 00 00 00 00 00 00 00"
+    },
+    {
+      "name": "vram-total-zero",
+      "why": "division guard - a zero denominator must yield no-data, not NaN or Infinity",
+      "snapshot": { "cpu": { "load": null, "temp": null }, "gpu": { "load": null, "temp": null, "vramUsed": 4, "vramTotal": 0 }, "mem": { "used": 8, "total": 0 }, "fps": null },
+      "expect": "f1 01 01 00 00 00 00 00 00 00"
+    },
+    {
+      "name": "full-load",
+      "why": "upper bounds - 100% and a hot chip",
+      "snapshot": { "cpu": { "load": 100, "temp": 95 }, "gpu": { "load": 100, "temp": 88, "vramUsed": 16, "vramTotal": 16 }, "mem": { "used": 64, "total": 64 }, "fps": { "value": 255 } },
+      "expect": "f1 01 01 64 64 64 64 5f ff 58"
+    },
+    {
+      "name": "deck-apu",
+      "why": "Steam Deck: CPU and GPU temps come off one die so they read alike, and VRAM is sent as 0 because a percentage of the ~1GB UMA carveout is meaningless",
+      "snapshot": { "cpu": { "load": 63, "temp": 78 }, "gpu": { "load": 91, "temp": 79, "vramUsed": null, "vramTotal": null }, "mem": { "used": 9.6, "total": 16 }, "fps": { "value": 59 } },
+      "expect": "f1 01 01 3f 5b 3c 00 4e 3b 4f"
+    },
+    {
+      "name": "genuine-zero-is-indistinguishable",
+      "why": "DOCUMENTS A PROTOCOL GAP: a real 0% load / 0C reading encodes identically to absent. Locked in by test so nobody 'fixes' it without a protocol change.",
+      "snapshot": { "cpu": { "load": 0, "temp": 0 }, "gpu": { "load": 0, "temp": 0, "vramUsed": 0, "vramTotal": 8 }, "mem": { "used": 0, "total": 32 }, "fps": { "value": 0 } },
+      "expect": "f1 01 01 00 00 00 00 00 00 00"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "$comment": "Device table consumed by src/manta-link.js, deck/manta-link/main.py, and the udev-rule generator. The SELECTION RULES differ per platform by necessity - Windows enumerates each HID top-level collection as its own interface, macOS hidapi reports the device's primary usage page, Linux reads the report descriptor - but the DATA they consult is this one file. Today the VID/PID is a hardcoded constant in three places; deck/README.md's documented remedy for a firmware revision is 'SSH in and edit main.py'.",
+  "version": 1,
+  "devices": [
+    {
+      "id": "manta-wired-native",
+      "label": "Manta (wired, native mode)",
+      "vid": "0x0079",
+      "pid": "0x198C",
+      "mode": "native",
+      "sysmon": true,
+      "usagePage": "0xFF00",
+      "descriptorPrefix": "06 00 ff",
+      "reportId": "0xF1",
+      "reportLength": 64,
+      "transports": ["write", "HIDIOCSOUTPUT", "HIDIOCSFEATURE"],
+      "verified": false,
+      "$note": "The ONLY configuration any implementation currently targets, and it is unverified on Linux and macOS. transports[] is the probe-once-and-cache ladder; deck/probe.sh --send determines the winner."
+    }
+  ],
+  "pending": {
+    "$comment": "Populated from deck/probe.sh runs 2 and 3, and from factory question 3 in protocol/sysmon-v1.md. Empty entries are placeholders, not data.",
+    "dongle": {
+      "label": "Manta 2.4G dongle",
+      "vid": null,
+      "pid": null,
+      "sysmon": null,
+      "$note": "sysmon: SYSMON_EXPAND_CN.md 8 says wired-only; MANTA_MONITOR_BRIEF.md 9 says the dongle carries it. Probe run 2 settles it. A docked Deck or a wireless desktop is the best case for this feature, so the answer is product-shaping."
+    },
+    "emulationModes": {
+      "$note": "Emulation-cartridge firmware takes over the USB interface and SYSMON stops. These VID/PIDs let the UI say 'Manta is in GameCube mode - monitoring needs native mode' instead of 'No pad'. On a Deck the pad is plugged in to be PLAYED with, so this is the common case, not a corner case.",
+      "devices": []
+    }
+  },
+  "selectionRules": {
+    "$comment": "Ordered ladder, same ordering in every implementation.",
+    "1": "device profile hit: vid/pid in this table AND interface === profile.interfaceNumber (authoritative where node-hid reports interface: Windows, Linux; macOS reports -1)",
+    "2": "usagePage in [0xFF00, 0xFFFF]  - Windows, and macOS when the vendor collection happens to be primary",
+    "3": "Linux/hidraw: report descriptor begins 06 00 ff",
+    "4": "macOS last resort: vid/pid matches, open each candidate path and send one all-zero (legal no-data) frame; keep paths that do not throw; cache the winner",
+    "5": "settings.json override: mantaVid / mantaPid / mantaInterface"
+  },
+  "udev": {
+    "$comment": "Generated into /etc/udev/rules.d/60-manta-link.rules, one line per sysmon-capable device. uaccess lets logind grant the seat user an ACL, so the Deck plugin can drop its root flag and hotplug still works.",
+    "template": "SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"{vid}\", ATTRS{idProduct}==\"{pid}\", TAG+=\"uaccess\", MODE=\"0660\""
+  }
+}

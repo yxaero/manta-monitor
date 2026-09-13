@@ -14,6 +14,7 @@ Missing data is None/0-per-protocol — never invented.
 import asyncio
 import glob
 import json
+import math
 import os
 import time
 
@@ -45,9 +46,39 @@ def read_int(path):
 
 
 def clamp_byte(v):
+    """Encode one SYSMON u8 field. 0 = no data, 255 = ">= 255".
+
+    Rounds half-UP, per protocol/sysmon-v1.md. Python's built-in round() is
+    banker's rounding (half-to-even), so round(42.5) == 42 while JavaScript's
+    Math.round(42.5) == 43 - which meant the Deck and Windows encoders sent
+    different bytes for the same sensor reading on every .5 boundary.
+    Caught by protocol/test-vectors.json.
+    """
     if v is None:
         return 0
-    return max(0, min(255, int(round(v))))
+    try:
+        if v != v:                       # NaN
+            return 0
+        return max(0, min(255, int(math.floor(v + 0.5))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def encode_sysmon(s):
+    """Encode one SYSMON page-0 frame from a Deck snapshot dict.
+
+    Pure and module-level so deck/manta-link/test_protocol.py exercises the
+    exact code the plugin ships, rather than a copy that can drift from it.
+    Held to the same golden vectors as the Windows encoder in
+    src/manta-link.js. Normative spec: protocol/sysmon-v1.md
+    """
+    return bytes([
+        0xF1, 0x01, 0x01,
+        clamp_byte(s.get("cpu")), clamp_byte(s.get("gpu")),
+        clamp_byte(s.get("ram")), clamp_byte(s.get("vram")),
+        clamp_byte(s.get("cpuTemp")), clamp_byte(s.get("fps")),
+        clamp_byte(s.get("gpuTemp")),
+    ] + [0] * 54)
 
 
 # ── sensors (sysfs / procfs — all present on the Deck's Van Gogh APU) ────────
@@ -321,13 +352,7 @@ class Plugin:
                 s["low1"] = fps.get("low1") if fps else None
                 self.latest = s
                 if self.sending:
-                    buf = bytes([
-                        0xF1, 0x01, 0x01,
-                        clamp_byte(s["cpu"]), clamp_byte(s["gpu"]),
-                        clamp_byte(s["ram"]), clamp_byte(s["vram"]),
-                        clamp_byte(s["cpuTemp"]), clamp_byte(s["fps"]),
-                        clamp_byte(s["gpuTemp"]),
-                    ] + [0] * 54)
+                    buf = encode_sysmon(s)
                     self.pad_count = self.pads.send(buf)
                 else:
                     self.pad_count = len(self.pads.matching_nodes())
