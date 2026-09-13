@@ -30,3 +30,9 @@ service/bin/*.log
 .idea/
 .DS_Store
 Thumbs.db
+
+# .NET host build output
+win/**/bin/
+win/**/obj/
+win/**/webview-data/
+win/**/logs/

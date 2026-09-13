@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- net48 is deliberate. It is in-box on Windows 10 1903+ and every
+         Windows 11, so the runtime costs 0 MB of download - which is the whole
+         reason for leaving Electron. LibreHardwareMonitorLib is natively
+         net472, so this is also an exact match with no shims. -->
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>MantaMonitor</RootNamespace>
+    <AssemblyName>Manta Monitor</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Manta Monitor</Product>
+    <Company>Genki</Company>
+    <Copyright>© 2026 Genki</Copyright>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <!-- Empty version resources are an AV heuristic in their own right. -->
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The .NET 8 SDK can target net48 without Visual Studio's targeting
+         packs, provided these reference assemblies are restored from NuGet. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Web.Extensions" />   <!-- JavaScriptSerializer -->
+  </ItemGroup>
+
+  <!-- The web UI is shared verbatim with the Electron build: same HTML, same
+       CSS, same panel.js. Only the host changes. -->
+  <ItemGroup>
+    <None Include="..\..\..\ui\**\*" LinkBase="ui" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Injected into the page before ui/panel.js runs; recreates the
+         window.monitor surface the Electron preload used to provide. -->
+    <None Include="Bridge.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

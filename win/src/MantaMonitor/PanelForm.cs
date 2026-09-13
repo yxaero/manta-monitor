@@ -1,0 +1,205 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace MantaMonitor
+{
+    /// <summary>
+    /// Borderless panel hosting the shared web UI.
+    ///
+    /// The design is a rounded card with a notch pointing at the tray, sitting
+    /// on nothing. WebView2's per-pixel alpha is unreliable, so the window is
+    /// clipped to the card's silhouette with a GDI Region instead: no alpha
+    /// blending, but exact, stable, and it costs no compositing.
+    /// </summary>
+    public class PanelForm : Form
+    {
+        // These mirror ui/panel.css exactly. .drop is 392px wide with
+        // margin: 9px 12px 12px, border-radius 10px, and .notch is an 11px
+        // square rotated 45deg sitting at top:-6px. The PAGE draws the card and
+        // the notch; this class only clips the window to their silhouette, so
+        // any drift between these numbers and the stylesheet shows up as
+        // content sliced off an edge.
+        public const int PanelWidth = 392;
+        private const int SideMargin = 12;   // .drop margin left/right
+        private const int TopMargin = 9;     // .drop margin-top (notch side)
+        private const int BottomMargin = 12; // .drop margin-bottom
+        private const int Radius = 10;       // .drop border-radius
+        private const int NotchBox = 16;     // covers the rotated 11px diamond
+
+        private readonly WebView2 _web = new WebView2();
+        private Bridge _bridge;
+        private int _notchX = PanelWidth / 2;
+        private bool _notchTop = true;
+        private int _contentHeight = 480;
+        private int _contentHeightCss = 456;
+
+        public event Action Deactivated2;
+
+        /// <summary>
+        /// Device pixels per CSS pixel, as reported by the page itself.
+        ///
+        /// Do NOT use Form.DeviceDpi here. WinForms and WebView2 can disagree:
+        /// on this machine DeviceDpi reported 96 while the WebView rendered at
+        /// 125%, so a 416-device-pixel window gave the page a 334 CSS px
+        /// viewport and quietly sliced 58px off a 392px card. window.devicePixelRatio
+        /// is what the layout actually used, so it is the only safe source.
+        /// </summary>
+        private double _scale = 1.0;
+        private double Scale => _scale;
+
+        private int Px(int css) => (int)Math.Round(css * _scale);
+
+        /// <summary>Re-read the page's scale and resize to match.</summary>
+        public async Task SyncScaleAsync()
+        {
+            try
+            {
+                var s = await _web.CoreWebView2.ExecuteScriptAsync("window.devicePixelRatio");
+                if (double.TryParse(s, System.Globalization.NumberStyles.Float,
+                                    System.Globalization.CultureInfo.InvariantCulture, out double dpr)
+                    && dpr > 0.1 && dpr < 8)
+                {
+                    if (Math.Abs(dpr - _scale) > 0.001)
+                    {
+                        _scale = dpr;
+                        Log.Info("panel scale -> " + dpr.ToString("0.###") + " (devicePixelRatio)");
+                        Width = Px(PanelWidth + SideMargin * 2);
+                        Height = Px((_contentHeightCss) + 24);
+                        ApplyRegion();
+                    }
+                }
+            }
+            catch (Exception e) { Log.Warn("scale sync failed: " + e.Message); }
+        }
+
+        public PanelForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(2, 29, 72);   // oceanic bg, behind the card
+            Width = Px(PanelWidth + SideMargin * 2);
+            Height = _contentHeight;
+            KeyPreview = true;
+
+            _web.Dock = DockStyle.Fill;
+            Controls.Add(_web);
+        }
+
+        public async Task InitAsync(string uiRoot, Bridge bridge)
+        {
+            _bridge = bridge;
+
+            // Keep the browser's user data beside the app so the whole thing
+            // stays portable: nothing in %LOCALAPPDATA% unless the folder is
+            // read-only, in which case fall back.
+            string udf = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "webview-data");
+            try { Directory.CreateDirectory(udf); }
+            catch { udf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MantaMonitor", "webview-data"); }
+
+            var env = await CoreWebView2Environment.CreateAsync(null, udf);
+            await _web.EnsureCoreWebView2Async(env);
+
+            var c = _web.CoreWebView2;
+            c.Settings.AreDefaultContextMenusEnabled = false;
+            c.Settings.AreDevToolsEnabled = false;
+            c.Settings.IsStatusBarEnabled = false;
+            c.Settings.IsZoomControlEnabled = false;
+            c.Settings.AreBrowserAcceleratorKeysEnabled = false;
+
+            // Serve ui/ from a virtual host rather than file:// so the page has
+            // a normal web origin (localStorage works, no file:// quirks).
+            c.SetVirtualHostNameToFolderMapping("manta.ui", uiRoot, CoreWebView2HostResourceAccessKind.Deny);
+
+            string shim = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Bridge.js"));
+            await c.AddScriptToExecuteOnDocumentCreatedAsync(shim);
+
+            c.WebMessageReceived += (s, e) => _bridge.Handle(e.WebMessageAsJson);
+
+            _web.DefaultBackgroundColor = Color.FromArgb(2, 29, 72);
+            c.NavigationCompleted += async (s2, e2) => await SyncScaleAsync();
+            c.Navigate("https://manta.ui/index.html");
+        }
+
+        public void Post(string json) => _web.CoreWebView2?.PostWebMessageAsJson(json);
+
+        public Task<string> EvalAsync(string js) => _web.CoreWebView2.ExecuteScriptAsync(js);
+
+        /// <summary>Content asked for a new height (ui/panel.js reportHeight).</summary>
+        public void SetContentHeight(int cssHeight)
+        {
+            _contentHeightCss = Math.Max(120, Math.Min(720, cssHeight));
+            int h = Px(_contentHeightCss + 24);
+            if (h == Height) return;
+            _contentHeight = h;
+            Height = h;
+            ApplyRegion();
+        }
+
+        public void PlaceNear(Rectangle trayBounds, Rectangle workArea)
+        {
+            int cx = trayBounds.X + trayBounds.Width / 2;
+            int x = Math.Max(workArea.Left, Math.Min(cx - Width + Px(60), workArea.Right - Width));
+            _notchTop = trayBounds.Y < workArea.Y + workArea.Height / 2;
+            int y = _notchTop ? trayBounds.Bottom - Px(TopMargin) : trayBounds.Top - Height + Px(BottomMargin);
+            Location = new Point(x, Math.Max(workArea.Top, y));
+            _notchX = Math.Max(Px(SideMargin + 20), Math.Min(Width - Px(SideMargin + 20), cx - x));
+            ApplyRegion();
+            Post("{\"event\":\"placement\",\"payload\":{\"notch\":\"" + (_notchTop ? "top" : "bottom") +
+                 "\",\"notchX\":" + (int)Math.Round(_notchX / Scale) + "}}");
+        }
+
+        /// <summary>
+        /// Clip the window to the card the page draws, plus a small box where
+        /// the CSS notch pokes out. Note this trades away .drop's soft
+        /// box-shadow: a GDI region is 1-bit, so the edge is hard.
+        /// </summary>
+        private void ApplyRegion()
+        {
+            int top = Px(_notchTop ? TopMargin : BottomMargin);
+            int cardH = Height - Px(TopMargin) - Px(BottomMargin);
+            if (cardH < 40) return;
+            var card = new Rectangle(Px(SideMargin), top, Px(PanelWidth), cardH);
+
+            using (var gp = new GraphicsPath())
+            {
+                int d = Px(Radius) * 2;
+                gp.AddArc(card.Left, card.Top, d, d, 180, 90);
+                gp.AddArc(card.Right - d, card.Top, d, d, 270, 90);
+                gp.AddArc(card.Right - d, card.Bottom - d, d, d, 0, 90);
+                gp.AddArc(card.Left, card.Bottom - d, d, d, 90, 90);
+                gp.CloseFigure();
+
+                // Let the page's rotated-square notch show through.
+                int nb = Px(NotchBox);
+                int ny = _notchTop ? card.Top - nb / 2 : card.Bottom - nb / 2;
+                gp.AddRectangle(new Rectangle(_notchX - nb / 2, ny, nb, nb));
+
+                Region?.Dispose();
+                Region = new Region(gp);
+            }
+        }
+
+        protected override void OnDpiChangedAfterParent(EventArgs e)
+        {
+            base.OnDpiChangedAfterParent(e);
+            Log.Info("monitor dpi changed -> " + DeviceDpi);
+            _ = SyncScaleAsync();
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            Deactivated2?.Invoke();
+        }
+
+        protected override bool ShowWithoutActivation => false;
+    }
+}
