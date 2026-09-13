@@ -140,6 +140,20 @@ namespace MantaMonitor
                         case "mode":
                             _settings.Set("mode", Convert.ToString(v));
                             break;
+                        case "sensorAccess":
+                            // The ENABLE button in Settings. The panel sends this
+                            // key; until now nothing handled it and the button
+                            // silently did nothing.
+                            if (SensorAccess.Prompt(_hw != null && _hw.MsrAvailable))
+                            {
+                                _tray.Visible = false;
+                                Application.Exit();      // the elevated copy takes over
+                            }
+                            else
+                            {
+                                PushSensorAccess();
+                            }
+                            break;
                         case "launchAtLogin":
                             var on = Convert.ToBoolean(v);
                             Shell.SetLaunchAtLogin(on);
@@ -195,6 +209,7 @@ namespace MantaMonitor
                 // Restore the armed state so the link survives a restart.
                 Log.Info("boot send=" + _settings.Get<bool>("send", false));
                 if (!_sim && _settings.Get<bool>("send", false)) _link.SetArmed(true);
+                PushSensorAccess();
 
                 if (_screenshot) await ScreenshotRunAsync();
             }
@@ -282,6 +297,18 @@ namespace MantaMonitor
             var cpu = snap.GetType().GetProperty("cpu")?.GetValue(snap);
             var load = cpu?.GetType().GetProperty("load")?.GetValue(cpu) as double?;
             return load ?? 0;
+        }
+
+        /// <summary>Tell the panel what sensor access we actually have.</summary>
+        private static void PushSensorAccess()
+        {
+            _bridge?.Emit("sensorAccess", new
+            {
+                available = _hw != null && _hw.MsrAvailable,
+                elevated = SensorAccess.IsElevated(),
+                driver = SensorAccess.IsDriverPresent(),
+                error = _hw != null ? _hw.LastError : null,
+            });
         }
 
         private static void RefreshTrayIcon()

@@ -36,3 +36,7 @@ win/**/bin/
 win/**/obj/
 win/**/webview-data/
 win/**/logs/
+
+# generated Windows host artefacts
+win/dist/
+win/build/icon.ico
