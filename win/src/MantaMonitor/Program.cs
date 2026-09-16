@@ -194,6 +194,17 @@ namespace MantaMonitor
                             Shell.SetLaunchAtLogin(on);
                             _settings.Set("launchAtLogin", on);
                             break;
+                        case "pinned":
+                            // The page's unpin control. Pinning itself happens
+                            // on the drag, not here.
+                            if (!Convert.ToBoolean(v))
+                            {
+                                _panel.Unpin();
+                                _settings.Set("panel", new System.Collections.Generic.Dictionary<string, object>
+                                    { { "pinned", false } });
+                                _panel.Hide();
+                            }
+                            break;
                         case "menubar":
                             // The panel sends the whole object. Store it, then
                             // re-read through TrayIcon.Config so an unknown metric
@@ -211,6 +222,7 @@ namespace MantaMonitor
                     return _settings.All();
                 };
                 _bridge.OnResize = h => _panel.SetContentHeight(h);
+                _bridge.OnDrag = () => _panel.BeginDrag();
 
                 _tray = new NotifyIcon
                 {
@@ -230,7 +242,10 @@ namespace MantaMonitor
                 Log.Info("ui root: " + uiRoot + " exists=" + Directory.Exists(uiRoot));
                 Log.Info("panel dpi=" + _panel.DeviceDpi + " size=" + _panel.Width + "x" + _panel.Height);
 
-                _panel.Deactivated2 += () => { if (!_screenshot) _panel.Hide(); };
+                // A dropdown closes when you click away; a window the user
+                // deliberately dragged somewhere does not.
+                _panel.Deactivated2 += () => { if (!_screenshot && !_panel.IsPinned) _panel.Hide(); };
+                _panel.Pinned += SavePanelPlacement;
 
                 // Realize the window handle WITHOUT showing the panel. WebView2
                 // needs a handle to initialise, and - the bug this replaces -
@@ -257,6 +272,7 @@ namespace MantaMonitor
             {
                 await _panel.InitAsync(uiRoot, _bridge);
                 Log.Info("webview ready");
+                RestorePanelPlacement();
 
                 var timer = new System.Windows.Forms.Timer { Interval = _settings.Get<int>("pollMs", 1000) };
                 _sampleTimer = timer;
@@ -445,6 +461,47 @@ namespace MantaMonitor
                 driver = SensorAccess.IsDriverPresent(),
                 error = _hw != null ? _hw.LastError : null,
             });
+        }
+
+        /// <summary>
+        /// Remember where a pinned panel was left, so it reopens there rather
+        /// than jumping back to the tray corner on the next launch.
+        /// </summary>
+        private static void SavePanelPlacement()
+        {
+            try
+            {
+                _settings.Set("panel", new System.Collections.Generic.Dictionary<string, object>
+                {
+                    { "pinned", _panel.IsPinned },
+                    { "x", _panel.Left },
+                    { "y", _panel.Top },
+                });
+            }
+            catch (Exception e) { Log.Warn("panel placement save: " + e.Message); }
+        }
+
+        /// <summary>
+        /// Put a previously pinned panel back where it was, if that spot is
+        /// still on a screen - an unplugged second monitor would otherwise
+        /// strand it off-canvas with no way to get it back.
+        /// </summary>
+        private static void RestorePanelPlacement()
+        {
+            try
+            {
+                var p = _settings.Get<object>("panel") as System.Collections.Generic.Dictionary<string, object>;
+                if (p == null || !p.TryGetValue("pinned", out var pin) || !Convert.ToBoolean(pin)) return;
+                if (!p.TryGetValue("x", out var xo) || !p.TryGetValue("y", out var yo)) return;
+
+                var pt = new System.Drawing.Point(Convert.ToInt32(xo), Convert.ToInt32(yo));
+                var onScreen = Screen.AllScreens.Any(sc =>
+                    sc.WorkingArea.IntersectsWith(new Rectangle(pt, _panel.Size)));
+                if (!onScreen) { Log.Info("pinned panel was off-screen; falling back to the tray"); return; }
+
+                _panel.RestorePinned(pt);
+            }
+            catch (Exception e) { Log.Warn("panel placement restore: " + e.Message); }
         }
 
         private static void RefreshTrayIcon()

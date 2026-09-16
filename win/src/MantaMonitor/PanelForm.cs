@@ -41,6 +41,15 @@ namespace MantaMonitor
 
         public event Action Deactivated2;
 
+        /// <summary>Raised once the user finishes dragging the panel somewhere.</summary>
+        public event Action Pinned;
+
+        /// <summary>
+        /// A pinned panel stays put: it does not hide when it loses focus, and
+        /// it drops the notch because it is no longer pointing at the tray.
+        /// </summary>
+        public bool IsPinned { get; private set; }
+
         /// <summary>
         /// Device pixels per CSS pixel, as reported by the page itself.
         ///
@@ -179,8 +188,13 @@ namespace MantaMonitor
         /// <summary>Content asked for a new height (ui/panel.js reportHeight).</summary>
         public void SetContentHeight(int cssHeight)
         {
+            // What panel.js reports is already the WHOLE window: its formula is
+            // 9 + head + view + foot + 14, which is the card plus both of
+            // .drop's margins. Adding anything on top made the window taller
+            // than the card the page paints, and the clip region then exposed
+            // that strip as a bare white box hanging under the panel.
             _contentHeightCss = Math.Max(120, Math.Min(720, cssHeight));
-            int h = Px(_contentHeightCss + 24);
+            int h = Px(_contentHeightCss);
             if (h == Height) return;
             _contentHeight = h;
             Height = h;
@@ -189,6 +203,10 @@ namespace MantaMonitor
 
         public void PlaceNear(Rectangle trayBounds, Rectangle workArea)
         {
+            // A pinned panel keeps the position the user put it in; reopening it
+            // from the tray must not yank it back down to the corner.
+            if (IsPinned) { PostPlacement(); return; }
+
             int cx = trayBounds.X + trayBounds.Width / 2;
             int x = Math.Max(workArea.Left, Math.Min(cx - Width + Px(60), workArea.Right - Width));
             _notchTop = trayBounds.Y < workArea.Y + workArea.Height / 2;
@@ -196,8 +214,7 @@ namespace MantaMonitor
             Location = new Point(x, Math.Max(workArea.Top, y));
             _notchX = Math.Max(Px(SideMargin + 20), Math.Min(Width - Px(SideMargin + 20), cx - x));
             ApplyRegion();
-            Post("{\"event\":\"placement\",\"payload\":{\"notch\":\"" + (_notchTop ? "top" : "bottom") +
-                 "\",\"notchX\":" + (int)Math.Round(_notchX / CssScale) + "}}");
+            PostPlacement();
         }
 
         /// <summary>
@@ -207,10 +224,14 @@ namespace MantaMonitor
         /// </summary>
         private void ApplyRegion()
         {
-            int top = Px(_notchTop ? TopMargin : BottomMargin);
+            // .drop's margin is "9px 12px 12px" in the stylesheet and does NOT
+            // swap when the notch flips, so the card always starts TopMargin
+            // down. Deriving the top from the notch side instead put the region
+            // 3px out whenever the panel opened ABOVE the tray - which is every
+            // ordinary Windows setup, the taskbar being at the bottom.
             int cardH = Height - Px(TopMargin) - Px(BottomMargin);
             if (cardH < 40) return;
-            var card = new Rectangle(Px(SideMargin), top, Px(PanelWidth), cardH);
+            var card = new Rectangle(Px(SideMargin), Px(TopMargin), Px(PanelWidth), cardH);
 
             using (var gp = new GraphicsPath())
             {
@@ -221,15 +242,109 @@ namespace MantaMonitor
                 gp.AddArc(card.Left, card.Bottom - d, d, d, 90, 90);
                 gp.CloseFigure();
 
-                // Let the page's rotated-square notch show through.
-                int nb = Px(NotchBox);
-                int ny = _notchTop ? card.Top - nb / 2 : card.Bottom - nb / 2;
-                gp.AddRectangle(new Rectangle(_notchX - nb / 2, ny, nb, nb));
+                // Let the page's rotated-square notch show through. A pinned
+                // panel has no notch to show, so the region stays a clean card.
+                if (!IsPinned)
+                {
+                    int nb = Px(NotchBox);
+                    int ny = _notchTop ? card.Top - nb / 2 : card.Bottom - nb / 2;
+                    gp.AddRectangle(new Rectangle(_notchX - nb / 2, ny, nb, nb));
+                }
 
                 Region?.Dispose();
                 Region = new Region(gp);
             }
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private const int WM_NCLBUTTONDOWN = 0x00A1;
+        private const int WM_EXITSIZEMOVE  = 0x0232;
+        private const int HTCAPTION        = 0x0002;
+
+        /// <summary>
+        /// Hand the drag to Windows.
+        ///
+        /// The window is borderless and its content is a WebView, so there is no
+        /// title bar to grab. The page reports a press on its header and we tell
+        /// Windows to treat it as one - which gets the real drag loop, snapping
+        /// and multi-monitor handling for free, rather than a hand-rolled
+        /// mouse-move chase that stutters behind the cursor.
+        /// </summary>
+        public void BeginDrag()
+        {
+            try
+            {
+                _dragFrom = Location;
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            }
+            catch (Exception e) { Log.Warn("drag: " + e.Message); }
+        }
+
+        private Point? _dragFrom;
+
+        /// <summary>
+        /// Did that move loop actually move anything?
+        ///
+        /// A plain click on the header enters and leaves the modal loop just
+        /// like a drag does, so without this a click would pin the panel. The
+        /// few pixels of slack cover a click with an unsteady hand.
+        /// </summary>
+        private bool MovedFar()
+        {
+            if (_dragFrom == null) return false;
+            var d = _dragFrom.Value;
+            return Math.Abs(Location.X - d.X) + Math.Abs(Location.Y - d.Y) > 4;
+        }
+
+        /// <summary>Reopen pinned, at the spot the user left it.</summary>
+        public void RestorePinned(Point at)
+        {
+            IsPinned = true;
+            Location = at;
+            ApplyRegion();
+            PostPlacement();
+        }
+
+        /// <summary>Back to being a dropdown that points at the tray.</summary>
+        public void Unpin()
+        {
+            if (!IsPinned) return;
+            IsPinned = false;
+            ApplyRegion();
+            PostPlacement();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // Fires once when the drag finishes, unlike OnMove which fires all
+            // the way through it.
+            if (m.Msg != WM_EXITSIZEMOVE) return;
+
+            bool moved = MovedFar();
+            _dragFrom = null;
+            if (!moved) return;         // a click on the header, not a drag
+
+            if (!IsPinned)
+            {
+                IsPinned = true;
+                ApplyRegion();
+                PostPlacement();
+            }
+            Pinned?.Invoke();           // save wherever it landed
+        }
+
+        private void PostPlacement() =>
+            Post("{\"event\":\"placement\",\"payload\":{\"notch\":\"" +
+                 (IsPinned ? "none" : (_notchTop ? "top" : "bottom")) +
+                 "\",\"notchX\":" + (int)Math.Round(_notchX / CssScale) +
+                 ",\"pinned\":" + (IsPinned ? "true" : "false") + "}}");
 
         protected override void OnDpiChangedAfterParent(EventArgs e)
         {

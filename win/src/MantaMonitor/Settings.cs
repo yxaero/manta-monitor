@@ -68,7 +68,7 @@ namespace MantaMonitor
         /// settings.json routinely carries only the one field someone changed,
         /// and replacing the object would silently drop the others.
         /// </summary>
-        private static readonly string[] Nested = { "theme", "menubar" };
+        private static readonly string[] Nested = { "theme", "menubar", "panel" };
 
         private void Load()
         {

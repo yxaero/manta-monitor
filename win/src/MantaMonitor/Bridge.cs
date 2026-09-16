@@ -15,6 +15,7 @@ namespace MantaMonitor
         public Func<object> OnInit;
         public Func<string, object, object> OnSet;
         public Action<int> OnResize;
+        public Action OnDrag;
         public Action<string> Send;     // raw JSON -> the page
 
         private class Msg
@@ -46,6 +47,9 @@ namespace MantaMonitor
                     case "resize":
                         if (m.args != null && m.args.Length > 0)
                             OnResize?.Invoke(Convert.ToInt32(m.args[0]));
+                        break;
+                    case "drag":
+                        OnDrag?.Invoke();
                         break;
                     default:
                         Log.Warn("bridge: unknown method " + m.method);

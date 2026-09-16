@@ -84,9 +84,11 @@ temperature, CPU package power, core clock speeds, or drive temperatures — tho
 come from CPU model-specific registers and direct disk access, which need
 administrator rights.
 
-Until you grant that, those fields show **—** rather than a made-up number.
+Until you grant that, those fields show **—** rather than a made-up number, and
+the panel puts an amber bar across the top saying so with an **ENABLE** button
+in it. Clicking that is the whole job.
 
-To enable them: open the panel → **gear icon** → **MANTA LINK** → **SENSORS**.
+You can also get there from **gear icon** → **MANTA LINK** → **SENSORS**.
 That line reads *LIMITED — CPU TEMP & POWER SHOW "—"* until you click the
 **ENABLE** button beside it. Windows asks for permission, the app restarts with
 rights, and the line changes to *FULL · CPU TEMP & POWER LIVE*.
@@ -111,6 +113,20 @@ dashes where those readings would be.
 
 Sections in the full view collapse by clicking their heading, and stay collapsed
 next time.
+
+### Keeping the panel open
+
+By default the panel behaves like a menu: click the tray icon to open it, click
+anywhere else and it closes.
+
+**Drag it by its header and it stops doing that.** It becomes an ordinary
+floating window that stays where you put it and stays open while you work in
+other apps — useful if you want to watch load during a game or a build. A **×**
+appears in the header; click it to close and go back to menu behaviour. Its
+position is remembered, so it reopens where you left it.
+
+If it ends up somewhere awkward — a monitor you later unplug, say — it falls
+back to opening at the tray.
 
 ### The tray icon
 

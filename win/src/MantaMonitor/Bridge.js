@@ -33,6 +33,9 @@
     getInit: () => call('init', []),
     set: (key, value) => call('set', [key, value]),
     resize: h => window.chrome.webview.postMessage({ method: 'resize', args: [h] }),
+    // Hands the drag to the host, which hands it to Windows. Fire-and-forget:
+    // the window moves under the real drag loop, not under our control.
+    drag: () => window.chrome.webview.postMessage({ method: 'drag', args: [] }),
     onSample: cb => subs.sample.push(cb),
     onLink: cb => subs.link.push(cb),
     onPlacement: cb => subs.placement.push(cb),

@@ -288,7 +288,13 @@ namespace MantaMonitor
 
                 // Quarter scale: a dark notch reads as a tick against the grey
                 // track and against a coloured fill alike.
-                if (!cfg.Ticks) continue;
+                //
+                // Not below 20px though. At 100% scaling Windows asks for a
+                // 16px icon, which leaves a 13px column - three dark rows out
+                // of thirteen stops reading as a scale and starts reading as
+                // stripes, which is most of why this looked worse than the
+                // macOS item. 20px is the 125% size, where there is room.
+                if (!cfg.Ticks || sq < 20) continue;
                 foreach (int q in new[] { 25, 50, 75 })
                 {
                     int y = (int)Math.Round(bottom - (q / 100.0) * (bottom - top));

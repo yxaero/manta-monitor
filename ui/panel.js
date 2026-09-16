@@ -479,6 +479,28 @@ function renderLink() {
 }
 let sensorAccessAt = 0;
 let sensorAccess = null;        // {available, error} pushed from main
+function renderSensorBanner() {
+  const b = el('sensor-banner');
+  if (!b) return;
+  // Windows only: elevation is the one thing that unlocks these, and on macOS
+  // and the Deck the same readings come from sources that need no such thing.
+  const on = sensorAccess ? sensorAccess.available : (S && S.lhm);
+  const waiting = !on && Date.now() - sensorAccessAt < 45000;
+  b.hidden = platform !== 'win32' || !!on || sim;
+  set('sensor-banner-text', waiting
+    ? 'WAITING — ACCEPT THE ADMIN PROMPT…'
+    : 'CPU TEMP, POWER AND CLOCKS NEED ADMIN');
+  const go = el('sensor-banner-go');
+  if (go) go.hidden = waiting;
+  reportHeight();
+}
+const bannerGo = el('sensor-banner-go');
+if (bannerGo) bannerGo.onclick = () => {
+  sensorAccessAt = Date.now();
+  renderSensorAccess();
+  window.monitor.set('sensorAccess', true);
+};
+
 function renderSensorAccess() {
   if (platform !== 'win32') {   // elevation is a Windows concern only
     set('sensor-access', platform === 'darwin' ? 'SMC · NO ADMIN REQUIRED' : 'NOT APPLICABLE');
@@ -491,6 +513,7 @@ function renderSensorAccess() {
     : waiting ? 'WAITING — ACCEPT THE ADMIN PROMPT…'
       : 'LIMITED — CPU TEMP & POWER SHOW "—"');
   el('sensor-enable').hidden = !!on || waiting || sim;
+  renderSensorBanner();
 }
 el('sensor-enable').onclick = () => {
   sensorAccessAt = Date.now();
@@ -608,6 +631,26 @@ function buildBench() {
   document.querySelectorAll('#accents button').forEach(b => b.onclick = () => { TH.accent = b.dataset.a; applyTheme(); });
 }
 
+// ── dragging ─────────────────────────────────────────────────────────────────
+// Only the host can move the window, so the page just reports the press. Any
+// press that lands on a control is left alone, or the buttons stop working.
+const headEl = document.querySelector('.head');
+if (headEl) headEl.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  if (e.target.closest('button, .seg, a, input')) return;
+  if (window.monitor.drag) { e.preventDefault(); window.monitor.drag(); }
+});
+
+let pinned = false;
+function renderPinned() {
+  const b = el('m-unpin');
+  if (b) b.hidden = !pinned;
+  const n = el('notch');
+  if (n) n.hidden = pinned;
+}
+const unpinBtn = el('m-unpin');
+if (unpinBtn) unpinBtn.onclick = () => window.monitor.set('pinned', false);
+
 // ── window sizing / placement ────────────────────────────────────────────────
 let lastH = 0;
 function reportHeight() {
@@ -647,6 +690,8 @@ function reportHeight() {
   window.monitor.onSensorAccess(st => { sensorAccess = st; renderSensorAccess(); });
   // notch side + position follow where the panel opens relative to the tray
   window.monitor.onPlacement(p => {
+    pinned = !!p.pinned;
+    renderPinned();
     el('drop').classList.toggle('flip', p.notch === 'bottom');
     const notch = el('notch');
     const x = Math.max(18, Math.min(392 - 22, (p.notchX || 300) - 12 - 5));

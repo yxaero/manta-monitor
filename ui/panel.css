@@ -23,7 +23,19 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .drop{position:relative;width:392px;margin:9px 12px 12px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px -14px rgba(0,0,0,.7);overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 22px)}
 .notch{position:absolute;top:-6px;right:104px;width:11px;height:11px;background:var(--panel);border-left:1px solid var(--border);border-top:1px solid var(--border);transform:rotate(45deg);z-index:2}
 .drop.flip .notch{top:auto;bottom:-6px;border-left:0;border-top:0;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
-.head{display:flex;align-items:center;gap:10px;padding:11px 14px 10px;border-bottom:1px solid var(--border);flex-shrink:0}
+/* -webkit-app-region has no effect in WebView2; the drag is done by the host
+   (PanelForm.BeginDrag) off a mousedown the page reports. The cursor is the
+   only hint the user gets, so it matters. */
+.head{display:flex;align-items:center;gap:10px;padding:11px 14px 10px;border-bottom:1px solid var(--border);flex-shrink:0;cursor:grab}
+.head:active{cursor:grabbing}
+.head button,.head .seg{cursor:pointer}
+.unpin{background:0;border:0;color:var(--faint);font-size:15px;line-height:1;padding:2px 4px;border-radius:4px;flex-shrink:0}
+.unpin:hover{color:var(--text);background:var(--raised)}
+/* Sits above the header so it reads before the numbers it explains. */
+.banner{display:flex;align-items:center;gap:8px;padding:6px 12px;background:rgba(255,194,77,.12);border-bottom:1px solid var(--border);flex-shrink:0}
+.banner span{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.7px;color:#ffc24d;flex:1;min-width:0}
+.banner button{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.8px;color:var(--bg);background:#ffc24d;border:0;border-radius:3px;padding:3px 7px;cursor:pointer;flex-shrink:0}
+.banner button:hover{filter:brightness(1.1)}
 .head h1{margin:0;font-family:var(--fd);font-size:16px;font-weight:700;letter-spacing:.6px;line-height:1;display:flex;align-items:center;color:var(--text)}
 /* the mark: white PNG, tinted through a mask so it follows the base's foreground */
 .logo{display:inline-block;width:78px;height:12px;background:currentColor;-webkit-mask:url('assets/manta-logo.png') center/contain no-repeat;mask:url('assets/manta-logo.png') center/contain no-repeat;margin-right:7px;flex-shrink:0}
