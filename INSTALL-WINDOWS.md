@@ -1,0 +1,207 @@
+# Installing Manta Monitor on Windows
+
+Manta Monitor lives in the notification area and shows what your PC is doing —
+CPU and GPU load, temperatures, power draw, clock speeds, memory, storage,
+network and battery. It can also stream that telemetry to a Genki Manta
+controller over USB.
+
+Requires **64-bit Windows 10 version 1903 or later**, or any **Windows 11**.
+
+There is nothing to install. The app is a single folder you unzip and run: no
+installer, no administrator rights to start it, no background service. Settings
+and logs live beside the program, so the whole thing runs from a USB stick if
+you want it to.
+
+---
+
+## Step 1 — Unzip it
+
+1. Download `Manta Monitor 0.1.0 (portable, x64).zip` (1.9 MB)
+2. **Right-click** it → **Extract All…**
+3. Pick where it should live — your Desktop, Documents, or a USB stick all work
+
+Extract it somewhere you can write to. Program Files is read-only for normal
+users; the app copes by putting its settings in `%APPDATA%` instead, but there
+is no reason to make it.
+
+## Step 2 — Run it
+
+Open the extracted folder and double-click **Manta Monitor.exe**.
+
+This build is **not code-signed**, so Windows will stop it the first time with a
+blue *"Windows protected your PC"* box. That is expected for an in-house build,
+not a sign anything is wrong.
+
+1. Click **More info**
+2. Click **Run anyway**
+
+You only do this once per machine.
+
+> A future signed release will start without the warning. Code signing needs a
+> purchased certificate, which is a separate step.
+
+---
+
+## Step 3 — Find it
+
+Manta Monitor has **no taskbar button and no window**. It is a notification-area
+app — the row of small icons at the **bottom-right of your screen**, next to the
+clock.
+
+**Windows almost certainly hid it.** New icons go into the overflow tray by
+default, behind the **`^` arrow**. Click that arrow and look for a small square
+icon with coloured columns.
+
+To keep it visible, **drag the icon out of the overflow popup** and drop it onto
+the taskbar next to the clock. It stays there. (On Windows 11 you can also use
+**Settings → Personalisation → Taskbar → Other system tray icons** and switch
+Manta Monitor on.)
+
+**Click** the icon to open the panel. Click anywhere else to dismiss it.
+**Right-click** it for the menu, including Quit.
+
+---
+
+## Step 4 — Turn on full sensor access
+
+Out of the box, Windows lets any program read GPU load, GPU temperature, memory,
+and network throughput. It does **not** let an ordinary program read CPU
+temperature, CPU package power, core clock speeds, or drive temperatures — those
+come from CPU model-specific registers and direct disk access, which need
+administrator rights.
+
+Until you grant that, those fields show **—** rather than a made-up number.
+
+To enable them: open the panel → **gear icon** → **MANTA LINK** → **SENSORS**.
+That line reads *LIMITED — CPU TEMP & POWER SHOW "—"* until you click the
+**ENABLE** button beside it. Windows asks for permission, the app restarts with
+rights, and the line changes to *FULL · CPU TEMP & POWER LIVE*.
+
+The ENABLE button disappears once access is granted, so if you do not see it,
+you already have it.
+
+This is per-launch unless you also turn on **LAUNCH AT LOGIN**. If you would
+rather not grant it at all, everything else keeps working — you simply see
+dashes where those readings would be.
+
+---
+
+## Using it
+
+### The panel
+
+- **COMPACT** — one line per subsystem: CPU, GPU, memory, disk, network
+- **FULL** — everything, including per-core load, clocks, power, storage per
+  drive, every network interface, and battery on a laptop
+- **Gear icon** — settings
+
+Sections in the full view collapse by clicking their heading, and stay collapsed
+next time.
+
+### The tray icon
+
+Settings → **TRAY** controls what the icon shows:
+
+- **SHOW** — pick any combination of CPU, RAM, GPU, TEMP, NET, DISK, BATT
+- **GRAPH** — `LEVELS` fills one column per metric to its current value.
+  `BARS` and `LINE` show recent history instead, stacked one band per metric.
+  `OFF` shows the Manta **M** logo.
+- **SCALE** — quarter marks at 25 / 50 / 75 so a column can be read at a glance
+- **VALUES** — puts the numbers in the hover tooltip
+
+The Windows notification area gives every icon the same small square — 16 pixels
+at 100% scaling, more at 125% and 150%. Everything is drawn to fit it, so adding
+metrics makes each one narrower rather than making the icon wider. Two or three
+metrics stay comfortably readable; all seven is dense by the nature of the
+space.
+
+Windows also has no way to print live text beside a tray icon, so **VALUES**
+puts the numbers in the tooltip that appears when you hover the icon. The
+tooltip is limited by Windows to 63 characters, so with many metrics selected
+the last few are left out.
+
+### Connecting the Manta
+
+Plug the pad in by **USB in wired / native mode** — the 2.4 GHz dongle and
+Bluetooth do not carry this data. Then turn on **SEND TO MANTA** at the bottom
+of the panel. Settings → MANTA LINK shows whether the pad was found.
+
+---
+
+## What needs administrator rights
+
+These read **—** until you use **ENABLE** (Step 4):
+
+- **CPU temperature** and **CPU package power** — from model-specific registers
+- **Core clock speeds** — same source
+- **Drive temperature and SMART health** — needs direct disk access
+
+These work without any of that:
+
+- GPU load, temperature, clock and power
+- Memory used / total, swap
+- Network throughput per adapter
+- Battery charge and time remaining on a laptop
+- CPU load, overall and per core
+
+## What this build does not provide
+
+- **Per-app FPS.** The frame-rate counter needs a capture backend that is not in
+  the portable build, so FPS reads **—**. Nothing else depends on it.
+- **A second GPU.** On a PC with more than one graphics adapter the panel shows
+  the one with the most dedicated video memory — your discrete card, not the
+  chip built into the processor.
+
+---
+
+## If something does not work
+
+**No icon anywhere.** It is in the overflow tray behind the `^` arrow — see
+Step 3. If it is genuinely absent, check Task Manager for "Manta Monitor".
+
+**A dialog says it needs the Edge WebView2 runtime.** The panel is drawn with
+the same engine as Edge. It ships with Windows 11 and reached most Windows 10
+machines through Windows Update, but not all. Click **Yes** and the app opens
+Microsoft's download page; install it, then start Manta Monitor again.
+
+**CPU temperature and clocks show —.** That is Step 4. They need administrator
+rights and stay blank until you grant them.
+
+**Drive temperatures are missing but everything else is fine.** Same cause —
+SMART needs the same elevation.
+
+**SEND TO MANTA is on but the pad shows its own screen.** The pad is most likely
+not in wired / native mode. Also try a different USB-C cable — charge-only
+cables are common and carry no data.
+
+**Something else.** The app writes `logs\manta-monitor.log` beside the exe.
+It records what hardware was detected and what failed, and is the right thing to
+send with a bug report.
+
+---
+
+## Where it keeps things
+
+Everything lives in the folder you extracted, which is what makes it portable:
+
+| File | What it is |
+|---|---|
+| `settings.json` | Your settings. Delete it to start fresh. |
+| `logs\manta-monitor.log` | Diagnostic log |
+| `webview-data\` | Panel rendering cache |
+
+If you extracted somewhere read-only, settings go to
+`%APPDATA%\Manta Monitor` instead.
+
+## Quitting and uninstalling
+
+**Quit:** right-click the tray icon → **Quit Manta Monitor**.
+
+**Uninstall:** turn **LAUNCH AT LOGIN** off first, then quit and delete the
+folder. That is the whole removal — nothing is installed elsewhere.
+
+Turning off launch-at-login matters because it is the one thing that lives
+outside the folder: a single registry entry named `Manta Monitor` under
+`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. If you
+deleted the folder without switching it off, remove that value and Windows will
+stop trying to start a program that is no longer there.
