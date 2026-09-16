@@ -235,7 +235,15 @@ namespace MantaMonitor
                 menu.Items.Add("Open panel", null, (s, e) => TogglePanel());
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Quit Manta Monitor", null, (s, e) => { _tray.Visible = false; Application.Exit(); });
-                Application.ApplicationExit += (s, e) => { _link?.Dispose(); _hw?.Dispose(); };
+                Application.ApplicationExit += (s, e) =>
+                {
+                    // Stop handing work to a monitor that is about to go away:
+                    // a poll in flight would otherwise touch a disposed Computer.
+                    _closing = true;
+                    _sampleTimer?.Stop();
+                    _link?.Dispose();
+                    _hw?.Dispose();
+                };
                 _tray.ContextMenuStrip = menu;
 
                 string uiRoot = AppPaths.InPayload("ui");
@@ -341,21 +349,63 @@ namespace MantaMonitor
 
         private static void Tick()
         {
+            // Poll off the UI thread.
+            //
+            // LibreHardwareMonitor's Accept() walks every sensor on every
+            // adapter and measured 120-155 ms on this machine. Run on the UI
+            // thread at 1 Hz that is a 150 ms freeze every second, and because a
+            // window drag is a modal message loop that still pumps timers, it
+            // landed right in the middle of dragging - which is exactly what
+            // "not smooth to drag" was.
+            //
+            // One poll at a time: LibreHardwareMonitor is not reentrant, and a
+            // slow tick must drop its turn rather than queue another.
+            if (_sampling || _closing) return;
+            _sampling = true;
+
             var __sw = System.Diagnostics.Stopwatch.StartNew();
-            object snap = null;
-            double cpuLoad = 0;
-
-            if (_hw != null)
+            Task.Run(() =>
             {
-                snap = _hw.Snapshot();
-                cpuLoad = ReadCpuLoad(snap);
-            }
-            if (snap == null)
+                object snapshot = null;
+                double cpu = 0;
+                try
+                {
+                    var hw = _hw;
+                    if (hw != null && !_closing)
+                    {
+                        snapshot = hw.Snapshot();
+                        cpu = ReadCpuLoad(snapshot);
+                    }
+                }
+                catch (Exception ex) { Log.Warn("sample: " + ex.Message); }
+                if (snapshot == null)
+                {
+                    snapshot = MockSensors.Next();
+                    cpu = MockSensors.LastCpu;
+                }
+                return new SampleResult { Snap = snapshot, Cpu = cpu };
+            }).ContinueWith(t =>
             {
-                snap = MockSensors.Next();
-                cpuLoad = MockSensors.LastCpu;
-            }
+                _sampling = false;
+                if (_closing || t.IsFaulted || t.Result == null) return;
+                Publish(t.Result.Snap, t.Result.Cpu, System.Diagnostics.Stopwatch.StartNew(), __sw.ElapsedMilliseconds);
+            }, System.Threading.CancellationToken.None,
+               TaskContinuationOptions.None,
+               TaskScheduler.FromCurrentSynchronizationContext());
+        }
 
+        private sealed class SampleResult
+        {
+            public object Snap;
+            public double Cpu;
+        }
+
+        private static bool _sampling;
+        private static bool _closing;
+
+        /// <summary>Everything that has to happen on the UI thread, once a poll lands.</summary>
+        private static void Publish(object snap, double cpuLoad, System.Diagnostics.Stopwatch __sw, long pollMs)
+        {
             _latest = snap;
             _reading = ReadTray(snap, cpuLoad);
             PushTrayHistory(_reading);
@@ -363,8 +413,11 @@ namespace MantaMonitor
             _tray.Text = TrayTooltip();
             if (_link != null && _hw != null) _link.Update(_hw.LastTelemetry);
             _bridge.Emit("sample", snap);
+            // Now measures the UI-thread half only; the poll itself is off-thread
+            // and is allowed to be slow.
+            if (pollMs > 400) Log.Info("sensor poll took " + pollMs + " ms (off-thread)");
             if (__sw.ElapsedMilliseconds > 120)
-                Log.Warn("slow tick: " + __sw.ElapsedMilliseconds + " ms on the UI thread");
+                Log.Warn("slow publish: " + __sw.ElapsedMilliseconds + " ms on the UI thread");
         }
 
         /// <summary>cpu.load off an anonymous type, without dragging in dynamic.</summary>

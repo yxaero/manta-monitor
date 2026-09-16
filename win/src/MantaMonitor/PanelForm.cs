@@ -30,7 +30,7 @@ namespace MantaMonitor
         private const int TopMargin = 9;     // .drop margin-top (notch side)
         private const int BottomMargin = 12; // .drop margin-bottom
         private const int Radius = 10;       // .drop border-radius
-        private const int NotchBox = 16;     // covers the rotated 11px diamond
+        private const int NotchCss = 11;     // .notch width/height before rotation
 
         private readonly WebView2 _web = new WebView2();
         private Bridge _bridge;
@@ -235,6 +235,16 @@ namespace MantaMonitor
 
             using (var gp = new GraphicsPath())
             {
+                // Winding, NOT the default Alternate.
+                //
+                // The notch overlaps the card, and under Alternate two
+                // overlapping subpaths cancel each other: the overlap became a
+                // HOLE punched clean through the panel, showing the desktop
+                // behind it. That is the stray box people kept seeing - the top
+                // half was the notch legitimately sticking out, the bottom half
+                // was a window straight through the card. It followed the notch
+                // around because it WAS the notch.
+                gp.FillMode = FillMode.Winding;
                 int d = Px(Radius) * 2;
                 gp.AddArc(card.Left, card.Top, d, d, 180, 90);
                 gp.AddArc(card.Right - d, card.Top, d, d, 270, 90);
@@ -242,13 +252,35 @@ namespace MantaMonitor
                 gp.AddArc(card.Left, card.Bottom - d, d, d, 90, 90);
                 gp.CloseFigure();
 
-                // Let the page's rotated-square notch show through. A pinned
-                // panel has no notch to show, so the region stays a clean card.
+                // Let the page's notch show through - as a DIAMOND, matching
+                // what the stylesheet actually paints.
+                //
+                // This used to add a 16px square. The page draws an 11px square
+                // rotated 45 degrees, so the square's four corners fell outside
+                // the diamond: region said "show these pixels", the page painted
+                // nothing there, and WebView2's own background colour came
+                // through instead of --panel. That is the stray box hanging off
+                // the panel edge, and it moved with the notch because it WAS the
+                // notch's bounding square.
+                //
+                // .notch is 11x11 at top/bottom -6px, rotated about its centre,
+                // which puts the centre half a pixel outside the card edge and
+                // gives a half-diagonal of 11*sqrt(2)/2.
                 if (!IsPinned)
                 {
-                    int nb = Px(NotchBox);
-                    int ny = _notchTop ? card.Top - nb / 2 : card.Bottom - nb / 2;
-                    gp.AddRectangle(new Rectangle(_notchX - nb / 2, ny, nb, nb));
+                    double half = NotchCss * Math.Sqrt(2) / 2;
+                    int hd = (int)Math.Round(half * CssScale);
+                    int cxN = _notchX;
+                    int cyN = _notchTop
+                        ? card.Top - (int)Math.Round(0.5 * CssScale)
+                        : card.Bottom + (int)Math.Round(0.5 * CssScale);
+                    gp.AddPolygon(new[]
+                    {
+                        new Point(cxN - hd, cyN),
+                        new Point(cxN, cyN - hd),
+                        new Point(cxN + hd, cyN),
+                        new Point(cxN, cyN + hd),
+                    });
                 }
 
                 Region?.Dispose();
