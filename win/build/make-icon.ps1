@@ -1,79 +1,129 @@
-# Generates build/icon.ico for Manta Monitor.
+# Generates win/build/icon.ico for Manta Monitor.
 #
-# PLACEHOLDER, and deliberately a coherent one rather than a squashed wordmark.
-# ui/assets/manta-logo.png is a 78x12 horizontal lockup: at 16px it turns to
-# mud. The bar wall is already the app's identity in the tray, so the icon is a
-# larger version of the same glyph - recognisable at every size and honest
-# about being programmatic. Replace with real artwork from design before
-# launch; keep the sizes below.
+# Source is build/icon.png - the same 1024px artwork the macOS build uses, so
+# Windows and macOS show the identical mark in Alt+Tab, the taskbar, Explorer
+# and the Dock. It replaces the programmatic bar-wall placeholder that stood in
+# before there was real artwork.
+#
+# The tray icon is a separate thing and stays programmatic: it is drawn live
+# from sensor data at 16px (see win/src/MantaMonitor/TrayIcon.cs). This icon is
+# the application's identity, not its readout.
 #
 #   pwsh -File win/build/make-icon.ps1
 
 Add-Type -AssemblyName System.Drawing
 
 $out    = Join-Path $PSScriptRoot 'icon.ico'
+$repo   = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$source = Join-Path $repo 'build/icon.png'
 $sizes  = 16, 20, 24, 32, 48, 64, 128, 256
-$bg     = [System.Drawing.Color]::FromArgb(255, 4, 36, 79)     # --panel  #04244F
-$accent = [System.Drawing.Color]::FromArgb(255, 200, 241, 53)  # --acc    #C8F135
-$dim    = [System.Drawing.Color]::FromArgb(255, 110, 144, 189) # --faint  #6E90BD
 
-# Relative bar heights, tallest in accent. Fewer bars at small sizes so the
-# gaps survive: 3px bars with 1px gaps are mush below 24px.
-$tall = 0.35, 0.55, 0.42, 0.78, 0.62, 0.95, 0.70, 0.48
+if (-not (Test-Path $source)) { throw "source artwork not found: $source" }
+$src = [System.Drawing.Bitmap]::FromFile($source)
+Write-Host ("source: {0} ({1}x{2})" -f $source, $src.Width, $src.Height)
+
+# Downscale by halving until within 2x of the target, then one bicubic step.
+# GDI+ bicubic straight from 1024 to 16 undersamples badly - the M's thin
+# counters drop out and the rounded corners go ragged. Halving prefilters, so
+# each step only ever discards half the detail it is carrying.
+function Resize-Step([System.Drawing.Bitmap]$bmp, [int]$w, [int]$h) {
+    $dst = New-Object System.Drawing.Bitmap -ArgumentList $w, $h, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g   = [System.Drawing.Graphics]::FromImage($dst)
+    $g.InterpolationMode  = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode    = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.SmoothingMode      = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+    $g.CompositingMode    = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.DrawImage($bmp, (New-Object System.Drawing.Rectangle -ArgumentList 0, 0, $w, $h))
+    $g.Dispose()
+    return $dst
+}
 
 function New-Frame([int]$px) {
-    $bmp = New-Object System.Drawing.Bitmap $px, $px, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    $g   = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.Clear([System.Drawing.Color]::Transparent)
-
-    # rounded background
-    $r    = [Math]::Max(2, [int]($px * 0.18))
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $d    = $r * 2
-    $path.AddArc(0, 0, $d, $d, 180, 90)
-    $path.AddArc($px - $d, 0, $d, $d, 270, 90)
-    $path.AddArc($px - $d, $px - $d, $d, $d, 0, 90)
-    $path.AddArc(0, $px - $d, $d, $d, 90, 90)
-    $path.CloseFigure()
-    $g.FillPath((New-Object System.Drawing.SolidBrush $bg), $path)
-
-    $n      = if ($px -le 20) { 4 } elseif ($px -le 32) { 5 } else { 8 }
-    $inset  = [Math]::Max(2, [int]($px * 0.17))
-    $usable = $px - ($inset * 2)
-    $slot   = $usable / $n
-    $w      = [Math]::Max(1, [Math]::Floor($slot * 0.62))
-    $base   = $px - $inset
-
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::None
-    for ($i = 0; $i -lt $n; $i++) {
-        $h  = [Math]::Max(1, [int]($tall[$i % $tall.Length] * ($usable * 0.92)))
-        $x  = $inset + [int]($i * $slot)
-        $br = New-Object System.Drawing.SolidBrush ($(if ($tall[$i % $tall.Length] -ge 0.7) { $accent } else { $dim }))
-        $g.FillRectangle($br, $x, $base - $h, $w, $h)
-        $br.Dispose()
+    $cur  = $src
+    $mine = $false
+    while ([Math]::Floor($cur.Width / 2) -gt $px) {
+        $next = Resize-Step $cur ([int][Math]::Floor($cur.Width / 2)) ([int][Math]::Floor($cur.Height / 2))
+        if ($mine) { $cur.Dispose() }
+        $cur = $next; $mine = $true
     }
-    $g.Dispose()
-    return $bmp
+    $final = Resize-Step $cur $px $px
+    if ($mine) { $cur.Dispose() }
+    return $final
 }
 
-# Build the ICO by hand: PNG-compressed entries at every size, which Windows
-# has accepted since Vista and keeps the file small.
-$pngs = @()
+# A 32bpp BITMAPINFOHEADER entry: bottom-up BGRA, then the 1bpp AND mask.
+#
+# BMP rather than PNG for everything below 256. Windows has accepted PNG
+# entries since Vista, but plenty of things that read icons do not - including
+# System.Drawing.Icon itself, which decodes a PNG entry into noise, so a
+# PNG-only file cannot even be checked before shipping. The AND mask is all
+# zeros: with 32bpp the alpha channel does the work, but the mask still has to
+# be present and correctly padded or the shell falls back to the next entry.
+function New-DibEntry([System.Drawing.Bitmap]$bmp) {
+    $w = $bmp.Width; $h = $bmp.Height
+    $ms = New-Object System.IO.MemoryStream
+    $bw = New-Object System.IO.BinaryWriter $ms
+
+    $bw.Write([UInt32]40)          # biSize
+    $bw.Write([Int32]$w)           # biWidth
+    $bw.Write([Int32]($h * 2))     # biHeight: XOR plus AND
+    $bw.Write([UInt16]1)           # biPlanes
+    $bw.Write([UInt16]32)          # biBitCount
+    $bw.Write([UInt32]0)           # biCompression BI_RGB
+    $bw.Write([UInt32]($w * $h * 4))
+    $bw.Write([Int32]0); $bw.Write([Int32]0)
+    $bw.Write([UInt32]0); $bw.Write([UInt32]0)
+
+    $data = $bmp.LockBits(
+        (New-Object System.Drawing.Rectangle -ArgumentList 0, 0, $w, $h),
+        [System.Drawing.Imaging.ImageLockMode]::ReadOnly,
+        [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $row = New-Object byte[] ($w * 4)
+    try {
+        for ($y = $h - 1; $y -ge 0; $y--) {            # bottom-up
+            [System.Runtime.InteropServices.Marshal]::Copy(
+                [IntPtr]($data.Scan0.ToInt64() + $y * $data.Stride), $row, 0, $w * 4)
+            $bw.Write($row)
+        }
+    } finally { $bmp.UnlockBits($data) }
+
+    $maskRow = [int][Math]::Ceiling($w / 32.0) * 4     # 1bpp, 4-byte aligned
+    $zeros = New-Object byte[] $maskRow
+    for ($y = 0; $y -lt $h; $y++) { $bw.Write($zeros) }
+
+    $bw.Flush()
+    $bytes = $ms.ToArray()
+    $bw.Close(); $ms.Dispose()
+    # Comma operator: PowerShell unrolls an array on return, which would emit
+    # a thousand loose bytes instead of one buffer.
+    return ,$bytes
+}
+
+$entries = @()
 foreach ($s in $sizes) {
     $bmp = New-Frame $s
-    $ms  = New-Object System.IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    $pngs += ,@($s, $ms.ToArray())
-    $bmp.Dispose(); $ms.Dispose()
+    if ($s -ge 256) {
+        # 256 stays PNG: a 256px DIB is 256 KB and every consumer that
+        # understands a 256px icon at all understands PNG.
+        $ms = New-Object System.IO.MemoryStream
+        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $entries += ,@($s, $ms.ToArray())
+        $ms.Dispose()
+    } else {
+        $entries += ,@($s, (New-DibEntry $bmp))
+    }
+    $bmp.Dispose()
 }
+$src.Dispose()
 
 $fs = [System.IO.File]::Create($out)
 $bw = New-Object System.IO.BinaryWriter $fs
-$bw.Write([UInt16]0); $bw.Write([UInt16]1); $bw.Write([UInt16]$pngs.Count)   # ICONDIR
-$offset = 6 + (16 * $pngs.Count)
-foreach ($p in $pngs) {
-    $sz = $p[0]; $data = $p[1]
+$bw.Write([UInt16]0); $bw.Write([UInt16]1); $bw.Write([UInt16]$entries.Count)   # ICONDIR
+$offset = 6 + (16 * $entries.Count)
+foreach ($e in $entries) {
+    $sz = $e[0]; $data = $e[1]
     $bw.Write([Byte]$(if ($sz -ge 256) { 0 } else { $sz }))   # 0 means 256
     $bw.Write([Byte]$(if ($sz -ge 256) { 0 } else { $sz }))
     $bw.Write([Byte]0); $bw.Write([Byte]0)
@@ -82,7 +132,7 @@ foreach ($p in $pngs) {
     $bw.Write([UInt32]$offset)
     $offset += $data.Length
 }
-foreach ($p in $pngs) { $bw.Write($p[1]) }
+foreach ($e in $entries) { $bw.Write($e[1]) }
 $bw.Flush(); $bw.Close(); $fs.Close()
 
-Write-Host ("icon.ico written: {0} sizes, {1:N0} bytes -> {2}" -f $pngs.Count, (Get-Item $out).Length, $out)
+Write-Host ("icon.ico written: {0} sizes, {1:N0} bytes -> {2}" -f $entries.Count, (Get-Item $out).Length, $out)
