@@ -35,8 +35,24 @@ namespace MantaMonitor
         private static Settings _settings;
         private static System.Windows.Forms.Timer _sampleTimer;
 
+        /// <summary>
+        /// Deliberately empty but for the two calls.
+        ///
+        /// Install() registers the resolver that finds every shipped DLL, so it
+        /// has to run before the JIT compiles a method that references one.
+        /// Keeping this frame free of anything but mscorlib, and marking Run as
+        /// NoInlining, is what guarantees that ordering.
+        /// </summary>
         [STAThread]
         private static void Main(string[] args)
+        {
+            Bundle.Install();
+            Run(args);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(
+            System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void Run(string[] args)
         {
             _screenshot = args.Contains("--screenshot");
             _sim = args.Contains("--sim");
@@ -74,9 +90,7 @@ namespace MantaMonitor
                     ? "RESULT: wrote to " + link.DeviceCount + " interface(s) - CHECK THE PAD SCREEN"
                     : "RESULT: no vendor interface found");
                 link.Dispose();
-                System.IO.File.WriteAllText(System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".",
-                    "send-test.txt"), report.ToString());
+                System.IO.File.WriteAllText(AppPaths.InData("send-test.txt"), report.ToString());
                 Console.WriteLine(report.ToString());
                 return;
             }
@@ -94,8 +108,7 @@ namespace MantaMonitor
                 hw.Snapshot();
                 // A WinExe has no reliable stdout, so write the dump to a
                 // file next to the exe. Doubles as a support artefact.
-                var dumpPath = System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "sensors.txt");
+                var dumpPath = AppPaths.InData("sensors.txt");
                 System.IO.File.WriteAllText(dumpPath, hw.Dump());
                 Console.WriteLine(dumpPath);
                 hw.Dispose();
@@ -213,7 +226,7 @@ namespace MantaMonitor
                 Application.ApplicationExit += (s, e) => { _link?.Dispose(); _hw?.Dispose(); };
                 _tray.ContextMenuStrip = menu;
 
-                string uiRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui");
+                string uiRoot = AppPaths.InPayload("ui");
                 Log.Info("ui root: " + uiRoot + " exists=" + Directory.Exists(uiRoot));
                 Log.Info("panel dpi=" + _panel.DeviceDpi + " size=" + _panel.Width + "x" + _panel.Height);
 

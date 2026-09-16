@@ -7,24 +7,38 @@ controller over USB.
 
 Requires **64-bit Windows 10 version 1903 or later**, or any **Windows 11**.
 
-There is nothing to install. The app is a single folder you unzip and run: no
-installer, no administrator rights to start it, no background service. Settings
-and logs live beside the program, so the whole thing runs from a USB stick if
-you want it to.
+There is nothing to install. You unzip it and run it: no installer, no
+administrator rights to start it, no background service. Everything it writes
+stays in one `data` folder beside the program, so the whole thing runs from a
+USB stick if you want it to.
 
 ---
 
-## Step 1 — Unzip it
+## Step 1 — Pick a download
 
-1. Download `Manta Monitor 0.1.0 (portable, x64).zip` (1.9 MB)
-2. **Right-click** it → **Extract All…**
-3. Pick where it should live — your Desktop, Documents, or a USB stick all work
+Two zips. **The same application** — identical features, identical readings.
+They differ only in how the files are arranged once unzipped.
+
+| File | Size | Unzips to |
+|---|---|---|
+| `Manta Monitor 0.1.0 (single file).zip` | 1.8 MB | One file: `Manta Monitor.exe` |
+| `Manta Monitor 0.1.0 (portable, x64).zip` | 1.9 MB | `Manta Monitor.exe` and an `app` folder |
+
+Take the single file unless you have a reason not to. The folder version keeps
+its libraries as ordinary files on disk, which makes them easy to inspect and
+lets antivirus software see them individually — some managed environments
+prefer that.
+
+## Step 2 — Unzip it
+
+1. **Right-click** the zip → **Extract All…**
+2. Pick where it should live — Desktop, Documents, or a USB stick all work
 
 Extract it somewhere you can write to. Program Files is read-only for normal
 users; the app copes by putting its settings in `%APPDATA%` instead, but there
 is no reason to make it.
 
-## Step 2 — Run it
+## Step 3 — Run it
 
 Open the extracted folder and double-click **Manta Monitor.exe**.
 
@@ -42,7 +56,7 @@ You only do this once per machine.
 
 ---
 
-## Step 3 — Find it
+## Step 4 — Find it
 
 Manta Monitor has **no taskbar button and no window**. It is a notification-area
 app — the row of small icons at the **bottom-right of your screen**, next to the
@@ -62,7 +76,7 @@ Manta Monitor on.)
 
 ---
 
-## Step 4 — Turn on full sensor access
+## Step 5 — Turn on full sensor access
 
 Out of the box, Windows lets any program read GPU load, GPU temperature, memory,
 and network throughput. It does **not** let an ordinary program read CPU
@@ -130,7 +144,7 @@ of the panel. Settings → MANTA LINK shows whether the pad was found.
 
 ## What needs administrator rights
 
-These read **—** until you use **ENABLE** (Step 4):
+These read **—** until you use **ENABLE** (Step 5):
 
 - **CPU temperature** and **CPU package power** — from model-specific registers
 - **Core clock speeds** — same source
@@ -157,14 +171,14 @@ These work without any of that:
 ## If something does not work
 
 **No icon anywhere.** It is in the overflow tray behind the `^` arrow — see
-Step 3. If it is genuinely absent, check Task Manager for "Manta Monitor".
+Step 4. If it is genuinely absent, check Task Manager for "Manta Monitor".
 
 **A dialog says it needs the Edge WebView2 runtime.** The panel is drawn with
 the same engine as Edge. It ships with Windows 11 and reached most Windows 10
 machines through Windows Update, but not all. Click **Yes** and the app opens
 Microsoft's download page; install it, then start Manta Monitor again.
 
-**CPU temperature and clocks show —.** That is Step 4. They need administrator
+**CPU temperature and clocks show —.** That is Step 5. They need administrator
 rights and stay blank until you grant them.
 
 **Drive temperatures are missing but everything else is fine.** Same cause —
@@ -174,24 +188,37 @@ SMART needs the same elevation.
 not in wired / native mode. Also try a different USB-C cable — charge-only
 cables are common and carry no data.
 
-**Something else.** The app writes `logs\manta-monitor.log` beside the exe.
-It records what hardware was detected and what failed, and is the right thing to
-send with a bug report.
+**Something else.** The app writes `data\manta-monitor.log`. It records what
+hardware was detected and what failed, and is the right thing to send with a
+bug report.
 
 ---
 
 ## Where it keeps things
 
-Everything lives in the folder you extracted, which is what makes it portable:
+The app creates one folder, `data`, next to itself on first run. Everything it
+writes goes in there and nowhere else, which is what makes it portable:
 
-| File | What it is |
+| In `data\` | What it is |
 |---|---|
 | `settings.json` | Your settings. Delete it to start fresh. |
-| `logs\manta-monitor.log` | Diagnostic log |
+| `manta-monitor.log` | Diagnostic log |
 | `webview-data\` | Panel rendering cache |
+| `LICENSE`, `THIRD-PARTY-NOTICES.md` | Licences, written out by the single-file build |
+| `WebView2Loader.dll` | Written out by the single-file build — see below |
 
-If you extracted somewhere read-only, settings go to
+Nothing is written anywhere else on your PC, with the one exception of the
+launch-at-login setting. If you extracted somewhere read-only, `data` goes to
 `%APPDATA%\Manta Monitor` instead.
+
+Keeping it separate means an upgrade is safe: replace the exe (and the `app`
+folder, if you took that version) and your settings carry over untouched.
+
+> **Why the single-file build still writes a DLL.** The panel is drawn by
+> Microsoft's WebView2, which is loaded through a small native library. Windows
+> can only load a native library from a real file on disk, so that one file is
+> unpacked into `data` the first time you run it. Everything else stays inside
+> the exe.
 
 ## Quitting and uninstalling
 

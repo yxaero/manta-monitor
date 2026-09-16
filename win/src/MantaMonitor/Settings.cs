@@ -35,23 +35,9 @@ namespace MantaMonitor
 
         private static string ResolvePath()
         {
-            string beside = System.IO.Path.Combine(
-                System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "settings.json");
-            try
-            {
-                // Probe writability rather than guessing from the path.
-                string probe = beside + ".probe";
-                File.WriteAllText(probe, "");
-                File.Delete(probe);
-                return beside;
-            }
-            catch
-            {
-                string dir = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Manta Monitor");
-                try { Directory.CreateDirectory(dir); } catch { }
-                return System.IO.Path.Combine(dir, "settings.json");
-            }
+            // AppPaths.Data has already probed for writability and fallen back to
+            // %APPDATA% if needed, so that decision is made once, not twice.
+            return AppPaths.InData("settings.json");
         }
 
         private static Dictionary<string, object> Defaults() => new Dictionary<string, object>

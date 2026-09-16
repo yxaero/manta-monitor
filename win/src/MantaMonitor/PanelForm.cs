@@ -100,7 +100,7 @@ namespace MantaMonitor
             // Keep the browser's user data beside the app so the whole thing
             // stays portable: nothing in %LOCALAPPDATA% unless the folder is
             // read-only, in which case fall back.
-            string udf = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "webview-data");
+            string udf = AppPaths.InData("webview-data");
             try { Directory.CreateDirectory(udf); }
             catch { udf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MantaMonitor", "webview-data"); }
 
@@ -116,9 +116,23 @@ namespace MantaMonitor
 
             // Serve ui/ from a virtual host rather than file:// so the page has
             // a normal web origin (localStorage works, no file:// quirks).
-            c.SetVirtualHostNameToFolderMapping("manta.ui", uiRoot, CoreWebView2HostResourceAccessKind.Deny);
+            //
+            // Two ways to put files behind that origin. The folder mapping is
+            // WebView2's own and is used whenever ui/ is on disk. The
+            // single-file layout has no ui/ to point at, so there the same
+            // origin is served out of the exe's resources instead - same URLs,
+            // same origin, so nothing in the page can tell the difference.
+            if (Bundle.Has("ui/index.html"))
+            {
+                c.AddWebResourceRequestedFilter("https://manta.ui/*", CoreWebView2WebResourceContext.All);
+                c.WebResourceRequested += (s3, e3) => ServeEmbedded(env, e3);
+            }
+            else
+            {
+                c.SetVirtualHostNameToFolderMapping("manta.ui", uiRoot, CoreWebView2HostResourceAccessKind.Deny);
+            }
 
-            string shim = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Bridge.js"));
+            string shim = Payload.Text("Bridge.js");
             await c.AddScriptToExecuteOnDocumentCreatedAsync(shim);
 
             c.WebMessageReceived += (s, e) => _bridge.Handle(e.WebMessageAsJson);
@@ -126,6 +140,36 @@ namespace MantaMonitor
             _web.DefaultBackgroundColor = Color.FromArgb(2, 29, 72);
             c.NavigationCompleted += async (s2, e2) => await SyncScaleAsync();
             c.Navigate("https://manta.ui/index.html");
+        }
+
+        /// <summary>
+        /// Answer one https://manta.ui/... request out of the embedded payload.
+        ///
+        /// The path is taken from the URL and looked up verbatim, so there is no
+        /// filesystem to traverse out of; anything not shipped is a plain 404.
+        /// </summary>
+        private static void ServeEmbedded(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            string rel;
+            try
+            {
+                var uri = new Uri(e.Request.Uri);
+                rel = "ui" + uri.AbsolutePath;                 // AbsolutePath keeps the leading /
+                rel = Uri.UnescapeDataString(rel);
+            }
+            catch { return; }
+
+            var bytes = Payload.Bytes(rel);
+            if (bytes == null)
+            {
+                Log.Warn("panel: 404 " + rel);
+                e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", string.Empty);
+                return;
+            }
+
+            e.Response = env.CreateWebResourceResponse(
+                new MemoryStream(bytes), 200, "OK",
+                "Content-Type: " + Payload.Mime(rel) + "\r\nCache-Control: no-cache");
         }
 
         public void Post(string json) => _web.CoreWebView2?.PostWebMessageAsJson(json);

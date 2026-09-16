@@ -82,9 +82,7 @@ namespace MantaMonitor
             // A WinExe has no reliable stdout, so leave the result on disk too.
             try
             {
-                File.WriteAllText(Path.Combine(
-                    Path.GetDirectoryName(System.Windows.Forms.Application.ExecutablePath) ?? ".",
-                    "protocol-check.txt"), report.ToString());
+                File.WriteAllText(AppPaths.InData("protocol-check.txt"), report.ToString());
             }
             catch { }
 

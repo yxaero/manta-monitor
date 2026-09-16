@@ -69,4 +69,50 @@
     <None Include="Bridge.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Single-file layout: -p:Bundle=single embeds the whole payload so the zip
+       is one .exe. Without it the build is unchanged and the packager arranges
+       an app\ folder instead. Bundle.cs reads either at runtime, so this
+       property is the only difference between the two shipped variants. -->
+  <ItemGroup Condition="'$(Bundle)' == 'single'">
+    <EmbeddedResource Include="..\..\..\ui\**\*">
+      <LogicalName>payload/ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Bridge.js">
+      <LogicalName>payload/Bridge.js</LogicalName>
+    </EmbeddedResource>
+    <!-- Shipped so the licences travel with a single-file build; Program writes
+         them out beside the exe on first run. -->
+    <EmbeddedResource Include="..\..\..\LICENSE">
+      <LogicalName>payload/LICENSE</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\THIRD-PARTY-NOTICES.md">
+      <LogicalName>payload/THIRD-PARTY-NOTICES.md</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- Dependencies are only known after references resolve, so they are added
+       as resources in a target rather than a static ItemGroup.
+
+       DestinationSubDirectory filters out the runtimes\win-x64\native\ copy of
+       WebView2Loader.dll: it is byte-identical to the one copied flat, and two
+       items sharing a LogicalName is a build error. -->
+  <!-- BeforeTargets is AssignTargetPaths, not CoreCompile. AssignTargetPaths
+       runs inside the PrepareResources dependency chain and is what turns
+       @(EmbeddedResource) into the list the compiler reads, so items added any
+       later are counted by a Message and then silently dropped. -->
+  <Target Name="EmbedPayloadAssemblies"
+          BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="ResolveReferences"
+          Condition="'$(Bundle)' == 'single'">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)"
+                        Condition="'%(Extension)' == '.dll'
+                                   and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''
+                                   and '%(Filename)' != 'Microsoft.Web.WebView2.Wpf'">
+        <LogicalName>payload/%(Filename)%(Extension)</LogicalName>
+      </EmbeddedResource>
+    </ItemGroup>
+    <Message Importance="high" Text="  embedding @(EmbeddedResource->Count()) payload resources" />
+  </Target>
+
 </Project>

@@ -22,8 +22,7 @@ namespace MantaMonitor
         {
             try
             {
-                var dir = System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "logs");
+                var dir = AppPaths.Data;
                 Directory.CreateDirectory(dir);
                 _path = System.IO.Path.Combine(dir, "manta-monitor.log");
                 if (File.Exists(_path) && new FileInfo(_path).Length > 2 * 1024 * 1024)

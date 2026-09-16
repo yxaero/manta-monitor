@@ -425,8 +425,7 @@ namespace MantaMonitor
                 // BaseDirectory, not Application.ExecutablePath: the same root
                 // Program.cs hands WebView2, so the icon and the panel can never
                 // disagree about where ui/ is.
-                string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-                                        "ui", "assets", "manta-logo.png");
+                string p = AppPaths.InPayload("ui", "assets", "manta-logo.png");
                 if (!File.Exists(p)) { Log.Warn("tray: logo missing at " + p); return null; }
                 // Copy out of the stream: Image.FromFile would hold the file open
                 // for the life of the process.
