@@ -518,10 +518,24 @@ function renderMenubar() {
     b.setAttribute('aria-pressed', String(b.dataset.g === MB.graph)));
   const t = el('sw-mbtext');
   if (t) t.setAttribute('aria-pressed', String(!!MB.text));
-  set('mbtext-note', 'NUMBERS · ' + (MB.text ? 'ON' : 'OFF'));
+  set('mbtext-note', (platform === 'darwin' ? 'NUMBERS · ' : 'TOOLTIP NUMBERS · ') +
+                     (MB.text ? 'ON' : 'OFF'));
   const k = el('sw-mbticks');
   if (k) k.setAttribute('aria-pressed', String(!!MB.ticks));
   set('mbticks-note', '25/50/75 MARKS · ' + (MB.ticks ? 'ON' : 'OFF'));
+}
+
+// The same four controls, but the tray they drive is not the same object.
+// macOS has a variable-width menu bar item that can carry live text beside the
+// icon; the Windows notification area has a fixed square and no text at all, so
+// the width claim would be false there and the numbers land in the hover
+// tooltip instead. Reworded here rather than shipping a second settings markup.
+function localizeMenubar() {
+  const mac = platform === 'darwin';
+  set('mb-title', mac ? 'MENU BAR' : 'TRAY');
+  set('mb-note', mac
+    ? 'LEVELS STAYS A FIXED SQUARE — COLUMNS THIN AS YOU ADD METRICS. BARS AND LINE SHOW HISTORY BUT GROW WIDER.'
+    : 'THE TRAY ICON IS A FIXED SQUARE. LEVELS THINS ITS COLUMNS AS YOU ADD METRICS; BARS AND LINE STACK ONE BAND EACH. NUMBERS GO TO THE HOVER TOOLTIP.');
 }
 
 function initMenubar(m) {
@@ -616,7 +630,11 @@ function reportHeight() {
   applyTheme(false);
   document.querySelectorAll('#poll button').forEach(b =>
     b.setAttribute('aria-pressed', String(+b.dataset.ms === init.settings.pollMs)));
-  initMenubar(init.settings.menubar || { metrics: ['cpu'], graph: 'bars', text: true });
+  localizeMenubar();
+  // The fallback has to match the hosts' own defaults (src/settings.js and
+  // win Settings.cs), or a first run with no saved block lights the wrong
+  // graph button while the tray draws something else.
+  initMenubar(init.settings.menubar || { metrics: ['cpu'], graph: 'levels', text: true, ticks: true });
   swLogin.setAttribute('aria-pressed', String(!!init.launchAtLogin));
   set('login-note', 'AT LOGIN · ' + (init.launchAtLogin ? 'ON' : 'OFF'));
   linkSt = init.link || linkSt;

@@ -64,7 +64,25 @@ namespace MantaMonitor
             // Override if a firmware build enumerates differently.
             { "mantaVid", 0x0079 },
             { "mantaPid", 0x198C },
+            // Tray appearance. Mirrors the menubar block in src/settings.js so a
+            // settings.json is portable between the Electron and .NET hosts.
+            // metrics is an ordered subset of TrayIcon.MetricOrder.
+            { "menubar", new Dictionary<string, object>
+                {
+                    { "metrics", new object[] { "cpu" } },  // cpu|ram|gpu|temp|net|disk|bat
+                    { "graph", "levels" },                  // levels|bars|line|off
+                    { "text", true },                       // numbers - tooltip on Windows
+                    { "ticks", true },                      // quarter-scale marks
+                } },
         };
+
+        /// <summary>
+        /// Keys whose value is an object that must be merged key-by-key rather
+        /// than replaced. The panel sends these whole, but a hand-edited
+        /// settings.json routinely carries only the one field someone changed,
+        /// and replacing the object would silently drop the others.
+        /// </summary>
+        private static readonly string[] Nested = { "theme", "menubar" };
 
         private void Load()
         {
@@ -76,11 +94,13 @@ namespace MantaMonitor
                 if (parsed == null) throw new InvalidDataException("not a JSON object");
                 foreach (var kv in parsed)
                 {
-                    // One level deep, so a partial theme object does not wipe the rest.
-                    if (kv.Key == "theme" && kv.Value is Dictionary<string, object> t &&
-                        _d["theme"] is Dictionary<string, object> cur)
+                    // One level deep, so a partial theme or menubar object does
+                    // not wipe the rest.
+                    if (Array.IndexOf(Nested, kv.Key) >= 0 &&
+                        kv.Value is Dictionary<string, object> incoming &&
+                        _d[kv.Key] is Dictionary<string, object> cur)
                     {
-                        foreach (var tk in t) cur[tk.Key] = tk.Value;
+                        foreach (var tk in incoming) cur[tk.Key] = tk.Value;
                     }
                     else _d[kv.Key] = kv.Value;
                 }

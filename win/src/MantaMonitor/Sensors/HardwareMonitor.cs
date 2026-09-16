@@ -355,6 +355,8 @@ namespace MantaMonitor.Sensors
                 },
                 disks,
                 net,
+                // Not from LibreHardwareMonitor: see Native.BatteryStatus.
+                battery = Native.BatteryStatus(),
                 fps = (object)null,           // no capture backend in the portable build
                 fpsSvc = false,
             };

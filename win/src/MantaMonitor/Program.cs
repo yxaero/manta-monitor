@@ -15,8 +15,17 @@ namespace MantaMonitor
         private static NotifyIcon _tray;
         private static PanelForm _panel;
         private static Bridge _bridge;
-        private static readonly System.Collections.Generic.List<double> TrayHist =
-            new System.Collections.Generic.List<double>();
+        /// <summary>
+        /// Per-metric tray history, oldest first, capped at TrayIcon.HistoryDepth.
+        /// Every selectable metric is recorded whether or not it is currently
+        /// shown, so switching one on in Settings draws a populated graph instead
+        /// of sixteen seconds of empty.
+        /// </summary>
+        private static readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<double>> TrayHist =
+            new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<double>>();
+
+        private static TrayIcon.Config _menubar = new TrayIcon.Config();
+        private static TrayReading _reading;
 
         private static HardwareMonitor _hw;
         private static object _latest;
@@ -120,6 +129,7 @@ namespace MantaMonitor
                 }
 
                 _settings = new Settings();
+                _menubar = TrayIcon.Config.From(_settings);
 
                 _link = new MantaLink(() =>
                 {
@@ -171,6 +181,16 @@ namespace MantaMonitor
                             Shell.SetLaunchAtLogin(on);
                             _settings.Set("launchAtLogin", on);
                             break;
+                        case "menubar":
+                            // The panel sends the whole object. Store it, then
+                            // re-read through TrayIcon.Config so an unknown metric
+                            // id or graph name from a hand-edited settings.json is
+                            // rejected here rather than at draw time.
+                            _settings.Set("menubar", v);
+                            _menubar = TrayIcon.Config.From(_settings);
+                            RefreshTrayIcon();
+                            if (_tray != null) _tray.Text = TrayTooltip();
+                            break;
                         default:
                             Log.Info("set " + k + " = " + v + " (ignored)");
                             break;
@@ -181,7 +201,7 @@ namespace MantaMonitor
 
                 _tray = new NotifyIcon
                 {
-                    Icon = TrayIcon.Render(TrayHist, _settings.Accent(), false, false),
+                    Icon = TrayIcon.Render(_menubar, TrayHist, _settings.Accent(), false, false),
                     Text = "Manta Monitor",
                     Visible = true,
                 };
@@ -308,10 +328,10 @@ namespace MantaMonitor
             }
 
             _latest = snap;
-            TrayHist.Add(cpuLoad);
-            while (TrayHist.Count > 8) TrayHist.RemoveAt(0);
+            _reading = ReadTray(snap, cpuLoad);
+            PushTrayHistory(_reading);
             RefreshTrayIcon();
-            _tray.Text = TrayTooltip(snap);
+            _tray.Text = TrayTooltip();
             if (_link != null && _hw != null) _link.Update(_hw.LastTelemetry);
             _bridge.Emit("sample", snap);
             if (__sw.ElapsedMilliseconds > 120)
@@ -325,6 +345,81 @@ namespace MantaMonitor
             var cpu = snap.GetType().GetProperty("cpu")?.GetValue(snap);
             var load = cpu?.GetType().GetProperty("load")?.GetValue(cpu) as double?;
             return load ?? 0;
+        }
+
+        private static object Get(object o, string name) =>
+            o?.GetType().GetProperty(name)?.GetValue(o);
+
+        private static double? Num(object o, string name)
+        {
+            var v = Get(o, name);
+            if (v == null) return null;
+            try { return Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture); }
+            catch { return null; }
+        }
+
+        private static object First(object array)
+        {
+            if (!(array is System.Collections.IEnumerable e)) return null;
+            foreach (var x in e) return x;
+            return null;
+        }
+
+        /// <summary>
+        /// Pull the tray's seven metrics out of the snapshot.
+        ///
+        /// This reflects over an anonymous type, which the HID path deliberately
+        /// avoids by carrying LastTelemetry alongside. The tray does it anyway:
+        /// it runs once a second rather than per frame, and the mock sensors emit
+        /// the same shape but no telemetry, so reflection is the one route that
+        /// serves both without duplicating the snapshot into a second type.
+        /// </summary>
+        private static TrayReading ReadTray(object snap, double cpuLoad)
+        {
+            var r = new TrayReading { CpuLoad = cpuLoad };
+            if (snap == null) return r;
+            try
+            {
+                r.CpuTemp = Num(Get(snap, "cpu"), "temp");
+                r.GpuLoad = Num(Get(snap, "gpu"), "load");
+
+                var mem = Get(snap, "mem");
+                double? used = Num(mem, "used"), total = Num(mem, "total");
+                if (used.HasValue && total.HasValue && total.Value > 0)
+                    r.RamPct = used.Value / total.Value * 100;
+
+                // Index 0 is the busiest adapter and the first disk - the
+                // snapshot sorts net by throughput and the panel's hero row reads
+                // the same entry, so the tray and the panel cannot disagree.
+                var net = First(Get(snap, "net"));
+                if (net != null) r.NetMBs = (Num(net, "down") ?? 0) + (Num(net, "up") ?? 0);
+
+                var disk = First(Get(snap, "disks"));
+                if (disk != null) r.DiskMBs = (Num(disk, "read") ?? 0) + (Num(disk, "write") ?? 0);
+
+                r.BatPct = Num(Get(snap, "battery"), "pct");
+            }
+            catch (Exception e) { Log.Warn("tray read: " + e.Message); }
+            return r;
+        }
+
+        /// <summary>
+        /// Record every selectable metric, not only the shown ones, so switching
+        /// one on in Settings draws a populated graph rather than sixteen seconds
+        /// of empty. A metric with no sensor is skipped rather than pushed as a
+        /// zero, which would draw a real reading of nothing.
+        /// </summary>
+        private static void PushTrayHistory(TrayReading r)
+        {
+            foreach (var id in TrayIcon.MetricOrder)
+            {
+                var v = TrayIcon.Read(r, id);
+                if (!v.HasValue) continue;
+                if (!TrayHist.TryGetValue(id, out var list))
+                    TrayHist[id] = list = new System.Collections.Generic.List<double>();
+                list.Add(v.Value);
+                while (list.Count > TrayIcon.HistoryDepth) list.RemoveAt(0);
+            }
         }
 
         /// <summary>Tell the panel what sensor access we actually have.</summary>
@@ -343,7 +438,7 @@ namespace MantaMonitor
         {
             if (_tray == null) return;
             var old = _tray.Icon;
-            _tray.Icon = TrayIcon.Render(TrayHist, _settings != null ? _settings.Accent() : "lime",
+            _tray.Icon = TrayIcon.Render(_menubar, TrayHist, _settings != null ? _settings.Accent() : "lime",
                 _link != null && _link.Armed,
                 _link != null && _link.DeviceCount > 0);
             // Icon.Clone() yields a finalizable native handle. GC does keep up
@@ -352,17 +447,32 @@ namespace MantaMonitor
             try { if (old != null) old.Dispose(); } catch { }
         }
 
-        private static string TrayTooltip(object snap)
+        /// <summary>
+        /// Windows has no menu-bar text, so the panel's VALUES toggle routes the
+        /// selected metrics here instead - the tooltip is the only place the
+        /// notification area will show a number.
+        ///
+        /// NotifyIcon.Text is capped at 63 characters and THROWS above it, so the
+        /// list is filled to that budget and the rest dropped. Metrics are added
+        /// in the order the user picked them, so what survives is what they put
+        /// first.
+        /// </summary>
+        private static string TrayTooltip()
         {
+            const int Cap = 63;
             try
             {
-                var cpu = snap.GetType().GetProperty("cpu")?.GetValue(snap);
-                var temp = cpu?.GetType().GetProperty("temp")?.GetValue(cpu) as double?;
-                var load = cpu?.GetType().GetProperty("load")?.GetValue(cpu) as double?;
-                // NotifyIcon.Text is capped at 63 characters.
-                return "Manta Monitor  CPU " +
-                       (load.HasValue ? Math.Round(load.Value) + "%" : "--") + "  " +
-                       (temp.HasValue ? Math.Round(temp.Value) + "°C" : "-- (no driver)");
+                var sb = new System.Text.StringBuilder("Manta Monitor");
+                if (_menubar != null && _menubar.Text)
+                {
+                    foreach (var id in _menubar.Ids)
+                    {
+                        string part = "  " + TrayIcon.LabelOf(id) + " " + TrayIcon.TextOf(_reading, id);
+                        if (sb.Length + part.Length > Cap) break;
+                        sb.Append(part);
+                    }
+                }
+                return sb.ToString();
             }
             catch { return "Manta Monitor"; }
         }

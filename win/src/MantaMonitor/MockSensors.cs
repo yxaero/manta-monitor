@@ -58,6 +58,10 @@ namespace MantaMonitor
                 mem = new { total = (double?)32.0, used = (double?)Math.Round(11 + _cpu / 12.0, 1), cached = (double?)6.2, free = (double?)13.4, swapUsed = (double?)0.4, swapTotal = (double?)8.0 },
                 disks = new object[] { new { name = "SIMULATED NVME", temp = (double?)41.0, read = (double?)Math.Round(_gpu * 3, 1), write = (double?)Math.Round(_cpu * 2, 1), usedPct = (double?)58.0, capGB = 2000, smart = "OK" } },
                 net = new object[] { new { name = "ETH0", down = (double?)Math.Round(_gpu / 9.0, 2), up = (double?)Math.Round(_cpu / 30.0, 2), speedMbit = (double?)1000.0, state = "up" } },
+                // Real even here. This path runs unelevated, where there are no
+                // sensors at all, and a laptop's charge is the one reading that
+                // stays truthful without a driver - so it is worth not faking.
+                battery = Native.BatteryStatus(),
                 fps = (object)null,
                 fpsSvc = false,
             };
