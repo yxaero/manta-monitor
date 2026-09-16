@@ -7,6 +7,12 @@ const el = id => document.getElementById(id);
 const set = (id, v) => { const e = el(id); if (e) e.textContent = v; };
 const f1 = v => (v === null || v === undefined ? '—' : v.toFixed(1));
 const f0 = v => (v === null || v === undefined ? '—' : String(Math.round(v)));
+// Watts, at a precision that suits the part. A desktop CPU idles around 15 W
+// and a whole number is right; Apple Silicon idles under 1 W and the Deck's APU
+// near 1 W, where Math.round() prints "0" — indistinguishable from the "—" that
+// means no sensor. Sub-10 W readings therefore keep one decimal.
+const watt = v => (v === null || v === undefined ? '—'
+  : Math.abs(v) < 10 ? (Math.round(v * 10) / 10).toFixed(1) : String(Math.round(v)));
 const N = 44;                      // history depth (brief §8)
 
 let S = null;                      // latest snapshot
@@ -51,6 +57,18 @@ function setRing(id, frac, col, label) {
   if (tx) { tx.textContent = label; tx.setAttribute('fill', col); }
 }
 const tempCol = (v, warn, bad) => v === null ? 'var(--faint)' : v >= bad ? 'var(--err)' : v >= warn ? 'var(--warn)' : 'var(--acc)';
+
+// Thermal limits are a property of the silicon, not of the panel. 80/88 °C is
+// right for a desktop x86 part and wrong everywhere else: Apple Silicon runs a
+// ~110 °C Tjmax and sits in the high 90s under sustained load entirely by
+// design, and the Deck's Van Gogh APU targets 95 °C. With the desktop numbers
+// hardcoded, a healthy Mac or Deck showed a red CPU pill whenever it was busy.
+const TEMP_LIMITS = {
+  darwin: { cpu: [95, 103], gpu: [95, 103], hot: [100, 108] },
+  linux:  { cpu: [90, 97],  gpu: [90, 97],  hot: [95, 103] },
+  win32:  { cpu: [80, 88],  gpu: [78, 86],  hot: [88, 95] },
+};
+const tlim = k => (TEMP_LIMITS[platform] || TEMP_LIMITS.win32)[k];
 function tpill(id, v, warn, bad, suffix) {
   const e = el(id); if (!e) return;
   if (v === null || v === undefined) {
@@ -73,14 +91,57 @@ const cap = (k, v, floor) => {
 const ringSvg = (id, k) => `<svg class="ring" width="38" height="38" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="var(--raised)" stroke-width="3"></circle><circle id="${id}-a" cx="16" cy="16" r="13" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linecap="butt" transform="rotate(-90 16 16)"></circle><text id="${id}-t" class="rl" x="16" y="15.5" text-anchor="middle" dominant-baseline="middle" fill="var(--acc)">—</text><text class="rk" x="16" y="23" text-anchor="middle">${k}</text></svg>`;
 const traceSvg = (id, h, w) => `<svg style="width:100%;height:${h}px;display:block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path id="${id}-f" class="fA" stroke="none"></path><polyline id="${id}-l" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>`;
 const mirrorSvg = (id, h, w) => `<svg style="width:100%;height:${h}px;display:block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path id="${id}r-f" class="fA" stroke="none"></path><path id="${id}w-f" class="fB" stroke="none"></path><polyline id="${id}r-l" fill="none" stroke="var(--acc)" stroke-width="1"></polyline><polyline id="${id}w-l" fill="none" stroke="var(--ok)" stroke-width="1"></polyline><line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="var(--border)" stroke-width=".5"></line></svg>`;
+// Network rates live in MB/s, but ordinary traffic is a fraction of one — a
+// fixed "MB/S" readout sat at 0.0 permanently. Switch to KB/s below 1 MB/s.
+const fmtRate = v => (v === null || v === undefined || Number.isNaN(v)) ? '—'
+  : (v < 1 ? Math.round(v * 1024) + ' KB/S' : (Math.round(v * 10) / 10).toFixed(1) + ' MB/S');
+const drGrid = (...rows) => `<div class="drgrid">${rows.filter(Boolean).join('')}</div>`;
+const drw = (n, v) => `<div class="dr wide"><span class="n">${n}</span><span class="v" data-v="${v}">—</span></div>`;
 const dr = (n, v, bar) => `<div class="dr"><span class="n">${n}</span><span class="v" data-v="${v}">—</span>${bar ? `<span class="rowbar"><i data-bar="${bar}"></i></span>` : '<span></span>'}</div>`;
 const sec = (id, title, sum, body) => `<section class="sec"><button class="sh" data-sec="${id}"><span class="cv"></span><span class="t">${title}</span><span class="s" data-s="${sum}">—</span></button><div class="sb" data-body="${id}">${body}</div></section>`;
 const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 let hwSig = '';
+// Collapsed sections persist per install. Renderer-local on purpose: it is a
+// view preference, not something the Manta or the main process needs.
+const collapsed = new Set((() => {
+  try { return JSON.parse(localStorage.getItem('mm.collapsed') || '[]'); } catch (e) { return []; }
+})());
+const saveCollapsed = () => {
+  try { localStorage.setItem('mm.collapsed', JSON.stringify([...collapsed])); } catch (e) {}
+};
 function hardwareSig(s) {
   return JSON.stringify([s.host.cpuName, s.host.gpuName, s.host.memLine, s.host.threadCount,
-    s.gpu.vramTotal, s.disks.map(d => [d.name, d.capGB]), s.net.map(n => n.name)]);
+    s.gpu.vramTotal, s.disks.map(d => [d.name, d.capGB]), s.net.map(n => n.name),
+    (s.fans || []).length, !!s.battery, !!(s.power && s.power.system !== null),
+    s.cpu.eClock != null]);
+}
+
+// Fans and whole-machine power. Present on macOS (SMC) and on any future host
+// that fills them; hosts that report neither omit the section entirely.
+function powerSec(s) {
+  const fans = s.fans || [];
+  const hasSys = s.power && s.power.system !== null && s.power.system !== undefined;
+  if (!fans.length && !hasSys) return '';
+  const rows = drGrid(
+    hasSys ? dr('SYSTEM TOTAL', 'psys', 'psys') : '',
+    dr('CPU PACKAGE', 'pcpu', 'cpuw'),
+    dr('GPU', 'pgpu', 'gpuw'),
+    ...fans.map((f, i) => dr(esc(f.name.toUpperCase()), `fan${i}`, `fan${i}`)))
+    + (fans.length ? '' : '<div class="pad snote">FANLESS — PASSIVELY COOLED</div>');
+  return sec('pwr', 'POWER & COOLING', 'psys', rows);
+}
+
+function batterySec(s) {
+  if (!s.battery) return '';
+  return sec('bat', 'BATTERY', 'batp',
+    `<div class="hero"><div><span class="hn" data-v="batN">—</span><span class="hu">% CHARGE</span></div>
+      <div class="htr">${traceSvg('f-bat', 40, 120)}</div>
+      ${ringSvg('r-bath', 'HLTH')}</div>`
+    + drw('STATUS', 'batst')
+    + drGrid(dr('TIME REMAINING', 'batrem'), dr('DRAW', 'batw', 'batw'),
+             dr('HEALTH VS DESIGN', 'bath', 'bath'), dr('CYCLE COUNT', 'batc'),
+             dr('TEMPERATURE', 'batt', 'batt')));
 }
 
 function buildFull(s) {
@@ -116,7 +177,9 @@ function buildFull(s) {
         <div class="htr">${traceSvg('f-cpu', 40, 120)}</div>
         ${ringSvg('r-cput', 'PKG')}${ringSvg('r-cpuw', 'WATT')}</div>`
       + `<div class="wallblk"><div class="wt"><span>${s.host.threadCount} THREADS</span><span data-v="thrmax">—</span></div><div class="wall" id="f-wall"></div></div>`
-      + dr('PACKAGE TEMP', 'cput', 'cput') + dr('PACKAGE POWER', 'cpuw', 'cpuw') + dr('CORE CLOCK', 'cpuc', 'cpuc'))
+      + drGrid(dr('PACKAGE TEMP', 'cput', 'cput'), dr('PACKAGE POWER', 'cpuw', 'cpuw'),
+               dr(s.cpu.eClock != null ? 'P-CORE CLOCK' : 'CORE CLOCK', 'cpuc', 'cpuc'),
+               s.cpu.eClock != null ? dr('E-CORE CLOCK', 'cpue', 'cpue') : ''))
 
     + sec('gpu', 'GPU' + (s.host.gpuName ? ' · ' + up(s.host.gpuName) : ''), 'gpu',
       `<div class="hero"><div><span class="hn" data-v="gpuN">—</span><span class="hu">CORE %</span></div>
@@ -124,8 +187,14 @@ function buildFull(s) {
         ${ringSvg('r-gput', 'CORE')}${ringSvg('r-gpuhs', 'HOT')}</div>`
       + `<div class="pad"><div class="wt" style="display:flex;justify-content:space-between;margin-bottom:5px"><span style="font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint)">VRAM</span><span style="font-family:var(--fm);font-size:8.5px;font-weight:700" data-v="vramL">—</span></div>
         <div class="stack"><i data-bar="vram" style="background:var(--acc)"></i></div></div>`
-      + dr('BOARD POWER', 'gpuw', 'gpuw') + dr('CORE CLOCK', 'gpuc', 'gpuc')
-      + dr('FPS (FOREGROUND APP)', 'fps') + dr('1% LOW FPS', 'fpslow'))
+      + drGrid(dr('BOARD POWER', 'gpuw', 'gpuw'), dr('CORE CLOCK', 'gpuc', 'gpuc'),
+               dr(platform === 'darwin' ? 'FPS · DISPLAY' : 'FPS', 'fps', 'fps'),
+               dr('1% LOW', 'fpslow'))
+      + (platform === 'darwin' ? drw('FOREGROUND APP', 'fgapp') : '')
+      + (platform === 'darwin'
+          ? '<div class="pad snote">FULLSCREEN APPS DRIVE THE COMPOSITOR ALONE, SO THIS IS THEIR FRAME RATE. '
+            + 'WINDOWED, IT IS THE WHOLE DISPLAY — MACOS EXPOSES NO PER-APP COUNTER.</div>'
+          : ''))
 
     + sec('mem', 'MEMORY' + (s.host.memLine ? ' · ' + up(s.host.memLine) : ''), 'mem',
       `<div class="hero"><div><span class="hn" data-v="memN">—</span><span class="hu">GB USED</span></div>
@@ -136,12 +205,22 @@ function buildFull(s) {
       + dr('SWAP', 'swap', 'swap'))
 
     + sec('sto', 'STORAGE', 'disk', drives || '<div class="pad snote">NO DRIVES REPORTED — SENSOR SOURCE OFFLINE</div>')
-    + sec('net', 'NETWORK', 'net', ifaces || '<div class="pad snote">NO ACTIVE INTERFACES</div>');
+    + sec('net', 'NETWORK', 'net', ifaces || '<div class="pad snote">NO ACTIVE INTERFACES</div>')
+    + powerSec(s) + batterySec(s);
 
+  // restore collapsed state — the full view is tall, and a section the user
+  // shut should stay shut across restarts
+  document.querySelectorAll('.sh').forEach(b => {
+    if (!collapsed.has(b.dataset.sec)) return;
+    const body = document.querySelector(`[data-body="${b.dataset.sec}"]`);
+    if (body) { body.hidden = true; b.querySelector('.cv').classList.add('cl'); }
+  });
   document.querySelectorAll('.sh').forEach(b => b.onclick = () => {
     const body = document.querySelector(`[data-body="${b.dataset.sec}"]`);
     const open = !body.hidden; body.hidden = open;
     b.querySelector('.cv').classList.toggle('cl', open);
+    if (open) collapsed.add(b.dataset.sec); else collapsed.delete(b.dataset.sec);
+    saveCollapsed();
     reportHeight();
   });
 }
@@ -177,6 +256,7 @@ function ingest(s) {
   const bd = s.disks[busiest];
 
   hist('cpu', s.cpu.load); hist('gpu', s.gpu.load); hist('mem', s.mem.used);
+  if (s.battery) hist('bat', s.battery.pct);
   hist('disk', bd ? (bd.read || 0) + (bd.write || 0) : null);
   s.disks.forEach((d, i) => { hist(`d${i}r`, d.read); hist(`d${i}w`, d.write); });
   const active = s.net[0];
@@ -194,13 +274,13 @@ function render() {
     `${sim ? 'SIM · ' : ''}${hostShort} · ${fmtUp(s.host.uptime)} · ${countSensors(s)} SENSORS`);
 
   // ── compact ──
-  set('c-cpu', f0(s.cpu.load)); set('c-cpuw', f0(s.cpu.power)); set('c-cpuc', f1(s.cpu.clock));
-  tpill('c-cput', s.cpu.temp, 80, 88);
+  set('c-cpu', f0(s.cpu.load)); set('c-cpuw', watt(s.cpu.power)); set('c-cpuc', f1(s.cpu.clock));
+  tpill('c-cput', s.cpu.temp, ...tlim('cpu'));
   el('mt-cpu').style.width = (s.cpu.load || 0) + '%';
 
-  set('c-gpu', f0(s.gpu.load)); set('c-gpuw', f0(s.gpu.power));
+  set('c-gpu', f0(s.gpu.load)); set('c-gpuw', watt(s.gpu.power));
   set('c-vram', f1(s.gpu.vramUsed)); set('c-vramtot', s.gpu.vramTotal === null ? '—' : Math.round(s.gpu.vramTotal));
-  tpill('c-gput', s.gpu.temp, 78, 86);
+  tpill('c-gput', s.gpu.temp, ...tlim('gpu'));
   el('mt-gpu').style.width = (s.gpu.load || 0) + '%';
   el('c-fpsw').hidden = !s.fps;
   if (s.fps) set('c-fps', s.fps.value >= 255 ? '255+' : f0(s.fps.value));
@@ -227,7 +307,9 @@ function render() {
 
   const an = s.net[0];
   el('c-netlab').innerHTML = 'NET<br>' + (an ? an.name.toUpperCase().slice(0, 7) : '—');
-  set('c-dn', an ? f1(an.down) : '—'); set('c-up', an ? f1(an.up) : '—');
+  set('c-dn', an ? fmtRate(an.down).replace(/ (K|M)B\/S$/, '') : '—');
+  set('c-dnu', an ? (an.down < 1 ? 'KB/S DOWN' : 'MB/S DOWN') : 'DOWN');
+  set('c-up', an ? fmtRate(an.up) : '—');
   const linkMBs = an && an.speedMbit ? an.speedMbit / 8 : null;
   set('c-link', an && linkMBs
     ? `${an.speedMbit >= 950 ? (Math.round(an.speedMbit / 100) / 10) + ' GBIT' : Math.round(an.speedMbit) + ' MBIT'} LINK · ${f0((an.down || 0) / linkMBs * 100)}%` : '—');
@@ -251,28 +333,49 @@ function render() {
   const V = {
     cpu: f0(s.cpu.load) + ' %', cpuN: f0(s.cpu.load),
     cput: s.cpu.temp === null ? '—' : f0(s.cpu.temp) + ' °C',
-    cpuw: s.cpu.power === null ? '—' : f0(s.cpu.power) + ' W',
+    cpuw: s.cpu.power === null ? '—' : watt(s.cpu.power) + ' W',
     cpuc: s.cpu.clock === null ? '—' : f1(s.cpu.clock) + ' GHz',
+    cpue: s.cpu.eClock === null || s.cpu.eClock === undefined ? '—' : f1(s.cpu.eClock) + ' GHz',
     thrmax: thr.length ? 'PEAK ' + Math.max(...thr) + ' %' : '—',
     gpu: f0(s.gpu.load) + ' %', gpuN: f0(s.gpu.load),
-    gpuw: s.gpu.power === null ? '—' : f0(s.gpu.power) + ' W',
+    gpuw: s.gpu.power === null ? '—' : watt(s.gpu.power) + ' W',
     gpuc: s.gpu.clock === null ? '—' : f1(s.gpu.clock) + ' GHz',
     vramL: s.gpu.vramUsed === null ? '—' : `${f1(s.gpu.vramUsed)} / ${vt === null ? '—' : Math.round(vt)} GB`,
     fps: s.fps ? (s.fps.value >= 255 ? '255+' : f0(s.fps.value)) : '—',
+    fgapp: s.fps && s.fps.app
+      ? esc(s.fps.app.toUpperCase()) + (s.fps.fullscreen ? ' · FULLSCREEN' : ' · WINDOWED')
+      : '—',
     fpslow: s.fps && s.fps.low1 !== undefined ? f0(s.fps.low1) : '—',
     mem: f1(s.mem.used) + ' GB', memN: f1(s.mem.used), memL: f1(s.mem.used) + ' GB',
     cacheL: s.mem.cached === null ? '—' : f1(s.mem.cached) + ' GB',
     freeL: f1(s.mem.free) + ' GB',
     swap: s.mem.swapUsed === null ? '—' : f1(s.mem.swapUsed) + ' GB',
     disk: bd ? f0((bd.read || 0) + (bd.write || 0)) + ' MB/S' : '—',
-    net: an ? f1(an.down) + ' MB/S' : '—',
+    net: an ? fmtRate(an.down) : '—',
   };
+  if (s.power) {
+    V.psys = s.power.system === null || s.power.system === undefined ? '—' : f1(s.power.system) + ' W';
+    V.pcpu = s.power.cpu === null || s.power.cpu === undefined ? '—' : f1(s.power.cpu) + ' W';
+    V.pgpu = s.power.gpu === null || s.power.gpu === undefined ? '—' : f1(s.power.gpu) + ' W';
+  }
+  (s.fans || []).forEach((f, i) => { V[`fan${i}`] = f.rpm === null ? '—' : f0(f.rpm) + ' RPM'; });
+  const b = s.battery;
+  if (b) {
+    V.batN = b.pct === null ? '—' : f0(b.pct);
+    V.batp = b.pct === null ? '—' : f0(b.pct) + ' %';
+    V.batst = b.charging ? 'CHARGING' : b.external ? 'AC · NOT CHARGING' : 'ON BATTERY';
+    V.batrem = b.minutes ? `${Math.floor(b.minutes / 60)}H ${String(Math.round(b.minutes % 60)).padStart(2, '0')}M` : '—';
+    V.batw = b.power === null ? '—' : f1(b.power) + ' W';
+    V.bath = b.health === null ? '—' : f1(b.health) + ' %';
+    V.batc = b.cycles === null ? '—' : f0(b.cycles);
+    V.batt = b.temp === null ? '—' : f1(b.temp) + ' °C';
+  }
   s.disks.forEach((d, i) => {
     V[`d${i}r`] = d.read === null ? '—' : f1(d.read) + ' MB/S';
     V[`d${i}w`] = d.write === null ? '—' : f1(d.write) + ' MB/S';
   });
   s.net.forEach((nn, i) => {
-    V[`n${i}d`] = f1(nn.down) + ' MB/S'; V[`n${i}u`] = f1(nn.up) + ' MB/S';
+    V[`n${i}d`] = fmtRate(nn.down); V[`n${i}u`] = fmtRate(nn.up);
   });
   document.querySelectorAll('#view-full [data-v]').forEach(e => { const v = V[e.dataset.v]; if (v !== undefined) e.textContent = v; });
   document.querySelectorAll('#view-full [data-s]').forEach(e => { const v = V[e.dataset.s]; if (v !== undefined) e.textContent = v; });
@@ -281,20 +384,29 @@ function render() {
     cput: (s.cpu.temp || 0) / 100,
     cpuw: (s.cpu.power || 0) / cap('cpuw', s.cpu.power, 150),
     cpuc: (s.cpu.clock || 0) / cap('cpuc', s.cpu.clock, 5),
+    cpue: (s.cpu.eClock || 0) / cap('cpue', s.cpu.eClock, 5),
     gpuw: (s.gpu.power || 0) / cap('gpuw', s.gpu.power, 250),
     gpuc: (s.gpu.clock || 0) / cap('gpuc', s.gpu.clock, 2.6),
+    fps: s.fps ? (s.fps.value || 0) / cap('fps', s.fps.value, 60) : 0,
     vram: vt ? (s.gpu.vramUsed || 0) / vt : 0,
     mem: mt ? (s.mem.used || 0) / mt : 0,
     cache: mt && s.mem.cached ? s.mem.cached / mt : 0,
     swap: s.mem.swapTotal ? (s.mem.swapUsed || 0) / s.mem.swapTotal : 0,
+    psys: s.power ? (s.power.system || 0) / cap('psys', s.power.system, 100) : 0,
+    batw: b ? (b.power || 0) / cap('batw', b.power, 30) : 0,
+    bath: b ? (b.health || 0) / 100 : 0,
+    batt: b ? (b.temp || 0) / 60 : 0,
   };
+  (s.fans || []).forEach((f, i) => { BAR[`fan${i}`] = (f.rpm || 0) / cap(`fan${i}`, f.rpm, 6000); });
   s.disks.forEach((d, i) => { BAR[`d${i}used`] = (d.usedPct || 0) / 100; });
   document.querySelectorAll('#view-full [data-bar]').forEach(e => { const f = BAR[e.dataset.bar]; if (f !== undefined) e.style.width = (Math.max(0, Math.min(1, f)) * 100) + '%'; });
 
-  setRing('r-cput', s.cpu.temp === null ? 0 : (s.cpu.temp - 30) / 70, tempCol(s.cpu.temp, 80, 88), s.cpu.temp === null ? '—' : f0(s.cpu.temp) + '°');
-  setRing('r-cpuw', BAR.cpuw, 'var(--acc)', f0(s.cpu.power));
-  setRing('r-gput', s.gpu.temp === null ? 0 : (s.gpu.temp - 30) / 70, tempCol(s.gpu.temp, 78, 86), s.gpu.temp === null ? '—' : f0(s.gpu.temp) + '°');
-  setRing('r-gpuhs', s.gpu.hotspot === null ? 0 : (s.gpu.hotspot - 30) / 70, tempCol(s.gpu.hotspot, 88, 95), s.gpu.hotspot === null ? '—' : f0(s.gpu.hotspot) + '°');
+  setRing('r-cput', s.cpu.temp === null ? 0 : (s.cpu.temp - 30) / 70, tempCol(s.cpu.temp, ...tlim('cpu')), s.cpu.temp === null ? '—' : f0(s.cpu.temp) + '°');
+  setRing('r-cpuw', BAR.cpuw, 'var(--acc)', watt(s.cpu.power));
+  setRing('r-gput', s.gpu.temp === null ? 0 : (s.gpu.temp - 30) / 70, tempCol(s.gpu.temp, ...tlim('gpu')), s.gpu.temp === null ? '—' : f0(s.gpu.temp) + '°');
+  setRing('r-gpuhs', s.gpu.hotspot === null ? 0 : (s.gpu.hotspot - 30) / 70, tempCol(s.gpu.hotspot, ...tlim('hot')), s.gpu.hotspot === null ? '—' : f0(s.gpu.hotspot) + '°');
+  if (b) setRing('r-bath', BAR.bath, b.health !== null && b.health < 80 ? 'var(--warn)' : 'var(--acc)',
+                 b.health === null ? '—' : f0(b.health) + '%');
   setRing('r-memp', BAR.mem, 'var(--acc)', mt ? f0(s.mem.used / mt * 100) + '%' : '—');
   s.disks.forEach((d, i) => tpill(`d${i}t`, d.temp, 60, 70));
   document.querySelectorAll('#view-full [data-smart]').forEach(e => {
@@ -312,6 +424,7 @@ function render() {
   area(el('f-cpu-f'), el('f-cpu-l'), H.cpu, 120, 40, [0, 100]);
   area(el('f-gpu-f'), el('f-gpu-l'), H.gpu, 120, 40, [0, 100]);
   area(el('f-mem-f'), el('f-mem-l'), H.mem, 120, 40, [0, mt || 1]);
+  if (s.battery) area(el('f-bat-f'), el('f-bat-l'), H.bat, 120, 40, [0, 100]);
   s.disks.forEach((d, i) => {
     const c = Math.max(40, Math.max(...(H[`d${i}r`] || [0]), ...(H[`d${i}w`] || [0])) * 1.12);
     mirror(el(`m-d${i}r-f`), el(`m-d${i}r-l`), H[`d${i}r`], 120, 30, -1, c);
@@ -388,10 +501,53 @@ el('sensor-enable').onclick = () => {
 sw.onclick = () => { linkSt.armed = !linkSt.armed; renderLink(); window.monitor.set('send', linkSt.armed); };
 
 // ── settings controls ────────────────────────────────────────────────────────
-document.querySelectorAll('.poll button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.poll button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+document.querySelectorAll('#poll button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#poll button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   window.monitor.set('pollMs', +b.dataset.ms);
 });
+// ── menu bar ────────────────────────────────────────────────────────────────
+// Mirrors settings.menubar. Metrics are multi-select and ordered by the button
+// order in the markup, which is the order they are drawn left to right.
+let MB = { metrics: ['cpu'], graph: 'levels', text: true, ticks: true };
+const pushMenubar = () => window.monitor.set('menubar', { ...MB });
+
+function renderMenubar() {
+  document.querySelectorAll('#mb-metrics button').forEach(b =>
+    b.setAttribute('aria-pressed', String(MB.metrics.includes(b.dataset.m))));
+  document.querySelectorAll('#mb-graph button').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset.g === MB.graph)));
+  const t = el('sw-mbtext');
+  if (t) t.setAttribute('aria-pressed', String(!!MB.text));
+  set('mbtext-note', 'NUMBERS · ' + (MB.text ? 'ON' : 'OFF'));
+  const k = el('sw-mbticks');
+  if (k) k.setAttribute('aria-pressed', String(!!MB.ticks));
+  set('mbticks-note', '25/50/75 MARKS · ' + (MB.ticks ? 'ON' : 'OFF'));
+}
+
+function initMenubar(m) {
+  MB = { metrics: (m.metrics || ['cpu']).slice(), graph: m.graph || 'levels',
+         text: m.text !== false, ticks: m.ticks !== false };
+  renderMenubar();
+}
+
+document.querySelectorAll('#mb-metrics button').forEach(b => b.onclick = () => {
+  const id = b.dataset.m;
+  const on = MB.metrics.includes(id);
+  // keep at least one: an empty menu bar item is unclickable
+  if (on && MB.metrics.length === 1) return;
+  MB.metrics = on ? MB.metrics.filter(x => x !== id)
+    : [...document.querySelectorAll('#mb-metrics button')].map(x => x.dataset.m)
+        .filter(x => x === id || MB.metrics.includes(x));
+  renderMenubar(); pushMenubar();
+});
+document.querySelectorAll('#mb-graph button').forEach(b => b.onclick = () => {
+  MB.graph = b.dataset.g; renderMenubar(); pushMenubar();
+});
+const swMbText = el('sw-mbtext');
+if (swMbText) swMbText.onclick = () => { MB.text = !MB.text; renderMenubar(); pushMenubar(); };
+const swMbTicks = el('sw-mbticks');
+if (swMbTicks) swMbTicks.onclick = () => { MB.ticks = !MB.ticks; renderMenubar(); pushMenubar(); };
+
 const swLogin = el('sw-login');
 swLogin.onclick = () => {
   const on = swLogin.getAttribute('aria-pressed') !== 'true';
@@ -458,8 +614,9 @@ function reportHeight() {
   platform = init.platform || 'win32';
   TH = { ...TH, ...(init.settings.theme || {}) };
   applyTheme(false);
-  document.querySelectorAll('.poll button').forEach(b =>
+  document.querySelectorAll('#poll button').forEach(b =>
     b.setAttribute('aria-pressed', String(+b.dataset.ms === init.settings.pollMs)));
+  initMenubar(init.settings.menubar || { metrics: ['cpu'], graph: 'bars', text: true });
   swLogin.setAttribute('aria-pressed', String(!!init.launchAtLogin));
   set('login-note', 'AT LOGIN · ' + (init.launchAtLogin ? 'ON' : 'OFF'));
   linkSt = init.link || linkSt;

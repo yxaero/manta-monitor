@@ -65,10 +65,38 @@ if [ "$found_if" = 0 ]; then
   echo "  -> record what lsusb DOES show above; emulation modes change the VID/PID."
 else
   echo
-  echo "READ THIS: if any line above shows 'direction=out type=Interrupt', plain"
-  echo "write() works and the current main.py HID path is sound. If every endpoint"
-  echo "is direction=in, write() will fail -ENOSYS and --send's ioctl fallbacks are"
-  echo "the shipping path."
+  # "Any interrupt OUT endpoint on the device" is NOT the test. write() on
+  # /dev/hidrawN goes to the interface that owns that node, so an OUT endpoint
+  # on a sibling interface — the xpad one, say — does nothing for us. Resolve
+  # the hidraw node back to its own interface and inspect only its endpoints.
+  verdict=""
+  for h in /sys/class/hidraw/hidraw*; do
+    [ -e "$h/device/uevent" ] || continue
+    grep -qi "HID_ID=.*$MATCH" "$h/device/uevent" 2>/dev/null || continue
+    intf=$(dirname "$(readlink -f "$h/device")")
+    n=$(cat "$intf/bInterfaceNumber" 2>/dev/null)
+    out=0
+    for e in "$intf"/ep_*; do
+      [ -d "$e" ] || continue
+      dir=$(cat "$e/direction" 2>/dev/null)
+      typ=$(cat "$e/type" 2>/dev/null)
+      [ "$dir" = "out" ] && [ "$typ" = "Interrupt" ] && out=1
+    done
+    if [ "$out" = 1 ]; then
+      echo "VERDICT: $(basename "$h") is on intf#$n and HAS an interrupt OUT endpoint."
+      echo "  -> write() goes out the interrupt endpoint. Expect 41."
+      verdict=write
+    else
+      echo "VERDICT: $(basename "$h") is on intf#$n and has NO interrupt OUT endpoint."
+      echo "  -> write() STILL WORKS: hidraw_send_report() calls hid_hw_output_report()"
+      echo "     and, on -ENOSYS, falls back to SET_REPORT on the control endpoint."
+      echo "     Measured on a Manta (intf#04, IN only): the pad showed 41."
+      echo "     So a missing OUT endpoint is not a blocker; it only changes which"
+      echo "     transfer the kernel uses underneath. Expect 41, then 42."
+      verdict=write-via-fallback
+    fi
+  done
+  [ -z "$verdict" ] && echo "No hidraw node matched $MATCH — is the vendor interface bound to usbhid?"
 fi
 
 echo

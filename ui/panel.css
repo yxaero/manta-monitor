@@ -20,9 +20,9 @@ html,body{margin:0;background:transparent;overflow:hidden}
 body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
 
 /* ── dropdown shell ── */
-.drop{position:relative;width:392px;margin:9px 12px 12px;background:var(--panel);border:1px solid var(--borderHi);border-radius:10px;box-shadow:0 10px 30px -12px rgba(0,0,0,.8),0 2px 0 rgba(255,255,255,.03) inset;overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 22px)}
-.notch{position:absolute;top:-6px;right:104px;width:11px;height:11px;background:var(--panel);border-left:1px solid var(--borderHi);border-top:1px solid var(--borderHi);transform:rotate(45deg);z-index:2}
-.drop.flip .notch{top:auto;bottom:-6px;border-left:0;border-top:0;border-right:1px solid var(--borderHi);border-bottom:1px solid var(--borderHi)}
+.drop{position:relative;width:392px;margin:9px 12px 12px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px -14px rgba(0,0,0,.7);overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 22px)}
+.notch{position:absolute;top:-6px;right:104px;width:11px;height:11px;background:var(--panel);border-left:1px solid var(--border);border-top:1px solid var(--border);transform:rotate(45deg);z-index:2}
+.drop.flip .notch{top:auto;bottom:-6px;border-left:0;border-top:0;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
 .head{display:flex;align-items:center;gap:10px;padding:11px 14px 10px;border-bottom:1px solid var(--border);flex-shrink:0}
 .head h1{margin:0;font-family:var(--fd);font-size:16px;font-weight:700;letter-spacing:.6px;line-height:1;display:flex;align-items:center;color:var(--text)}
 /* the mark: white PNG, tinted through a mask so it follows the base's foreground */
@@ -68,23 +68,39 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 /* ── full ── */
 .sec{border-bottom:1px solid var(--border)}
 .sec:last-child{border-bottom:0}
-.sh{display:flex;align-items:center;gap:8px;width:100%;padding:7px 14px;background:var(--panelHi);border:0;cursor:pointer;text-align:left}
+.sh{display:flex;align-items:center;gap:8px;width:100%;padding:5px 14px;background:var(--panelHi);border:0;cursor:pointer;text-align:left}
 .sh .cv{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--faint);flex-shrink:0}
 .sh .cv.cl{border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid var(--faint);border-right:0}
 .sh .t{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:1.2px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sh .s{margin-left:auto;font-family:var(--fm);font-size:9px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);flex-shrink:0}
-.hero{display:flex;align-items:center;gap:12px;padding:10px 14px 11px;border-bottom:1px solid var(--border)}
+.hero{display:flex;align-items:center;gap:12px;padding:7px 14px 8px;border-bottom:1px solid var(--border)}
 .hero .hn{font-family:var(--fd);font-size:34px;font-weight:700;line-height:.85;font-variant-numeric:tabular-nums;letter-spacing:-.5px;min-width:56px}
 .hero .hu{font-family:var(--fm);font-size:8px;color:var(--faint);letter-spacing:.6px;display:block;margin-top:4px}
 .hero .htr{flex:1;min-width:0}
-.dr{display:grid;grid-template-columns:minmax(0,1fr) 70px 60px;align-items:center;gap:8px;padding:4px 14px}
+.dr{display:grid;grid-template-columns:minmax(0,1fr) 70px 60px;align-items:center;gap:8px;padding:2.5px 14px}
 .dr:nth-child(odd){background:rgba(255,255,255,.014)}
 .dr .n{font-family:var(--fm);font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dr .v{font-family:var(--fm);font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;color:var(--text)}
+/* Two-column detail grid. Each cell keeps label + value on one line with the
+   meter as a hairline underneath, so pairing rows halves the vertical space
+   without dropping the bar. Striping follows visual rows, hence 4n. */
+.drgrid{display:grid;grid-template-columns:1fr 1fr}
+.drgrid .dr{grid-template-columns:minmax(0,1fr) auto;column-gap:6px;row-gap:3px;padding:4px 12px 5px;align-items:baseline}
+.drgrid .dr>span:nth-child(3){grid-column:1/-1}
+.drgrid .dr .rowbar{height:3px}
+.drgrid .dr:nth-child(odd){background:transparent}
+.drgrid .dr:nth-child(4n+1),.drgrid .dr:nth-child(4n+2){background:rgba(255,255,255,.014)}
+.drgrid .dr:nth-child(even){border-left:1px solid var(--border)}
+/* an odd number of cells leaves a hole in the last row — let it span instead */
+.drgrid .dr:last-child:nth-child(odd){grid-column:1/-1}
+.drgrid .dr .n{font-size:8.5px}
+.drgrid .dr .v{font-size:10px}
+.dr.wide{grid-template-columns:minmax(0,1fr) auto}
+.dr.wide .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
 .dr .rowbar{height:4px;background:var(--raised);position:relative;overflow:hidden}
 .dr .rowbar i{position:absolute;top:0;bottom:0;left:0;background:var(--borderHi)}
-.pad{padding:8px 14px 10px}
-.wallblk{padding:8px 14px 10px}
+.pad{padding:6px 14px 7px}
+.wallblk{padding:6px 14px 7px}
 .wallblk .wt{display:flex;justify-content:space-between;margin-bottom:5px}
 .wallblk .wt span{font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint)}
 .stack{height:12px;background:var(--raised);border:1px solid var(--border);display:flex;overflow:hidden}

@@ -10,6 +10,7 @@ const { Lhm } = require('./lhm');
 
 const GB = 1024 ** 3;
 const round1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
+const round4 = v => (v === null || v === undefined ? null : Math.round(v * 1e4) / 1e4);
 
 class WindowsProvider {
   constructor() {
@@ -162,8 +163,13 @@ class WindowsProvider {
         const inf = netIfs.find(i => i.iface === n.iface) || {};
         return {
           name: n.iface,
-          down: round1((n.rx_sec || 0) / 1024 / 1024),
-          up: round1((n.tx_sec || 0) / 1024 / 1024),
+          // Rates are carried in MB/s but must NOT be rounded to 1dp here:
+          // ordinary traffic is well under 0.05 MB/s, so round1 collapsed it to
+          // 0.0 and the panel showed a permanent zero. 4dp keeps ~0.1 KB/s.
+          // systeminformation reports -1 on its first sample; a negative rate
+          // drives the panel's mirrored traffic chart through its own axis.
+          down: round4(Math.max(0, n.rx_sec || 0) / 1024 / 1024),
+          up: round4(Math.max(0, n.tx_sec || 0) / 1024 / 1024),
           speedMbit: inf.speed || null,
           state: n.operstate || inf.operstate || null,
         };

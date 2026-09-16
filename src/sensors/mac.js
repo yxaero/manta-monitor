@@ -17,6 +17,10 @@ const si = require('systeminformation');
 
 const GB = 1024 ** 3;
 const round1 = v => (v === null || v === undefined || Number.isNaN(v) ? null : Math.round(v * 10) / 10);
+const round4 = v => (v === null || v === undefined || Number.isNaN(v) ? null : Math.round(v * 1e4) / 1e4);
+// The snapshot carries clocks in GHz (protocol/sysmon-v1.md, and mock.js walks
+// cpuc over 3.2–5.7). The helper measures MHz, so convert on the way in.
+const ghz = v => (v === null || v === undefined || Number.isNaN(v) ? null : Math.round(v / 100) / 10);
 const STALE_MS = 5000;
 
 const HELPER_CANDIDATES = paths.macHelperCandidates;   // see src/paths.js
@@ -30,6 +34,7 @@ class MacProvider {
     this.helperData = null;    // {cpuTemp, gpuTemp, gpuLoad}
     this.helperTs = 0;
     this.disposed = false;
+    this.fpsHist = [];         // rolling window for the 1% low
     this.static = {
       hostname: os.hostname(),
       cpuName: null, threadCount: os.cpus().length,
@@ -61,7 +66,11 @@ class MacProvider {
       }
     } catch (e) {}
     try {
-      const disks = await si.diskLayout();
+      // Mounted disk images come back from diskLayout looking like drives
+      // (type/interfaceType "Disk Image", no serial). They are not physical
+      // storage and were padding the drive list with phantom 1 GB entries.
+      const disks = (await si.diskLayout())
+        .filter(d => d.type !== 'Disk Image' && d.interfaceType !== 'Disk Image');
       this.static.diskCaps = disks.map(d => ({ name: d.name || '', sizeGB: d.size / GB }));
       for (const d of disks) {
         if (d.smartStatus && /^ok$/i.test(d.smartStatus)) this.static.smart[d.name] = 'OK';
@@ -80,9 +89,6 @@ class MacProvider {
     // trips. Without this the spawn below fails EACCES.
     try { fs.chmodSync(bin, 0o755); } catch (e) { /* read-only or already fine */ }
 
-    const h = spawn(bin, [], { stdio: ['ignore', 'pipe', 'pipe'] });
-    this.helper = h;
-
     // A failed spawn can emit BOTH 'error' and 'exit', so funnel them through
     // one guarded path — otherwise each failure would schedule two restarts,
     // and the helper count would double on every cycle.
@@ -93,6 +99,24 @@ class MacProvider {
       this.helper = null;
       if (!this.disposed) setTimeout(() => this.startHelper(), delay);
     };
+
+    // spawn() does not always fail asynchronously. A wrong-architecture binary
+    // (EBADARCH — an x86_64 helper on Apple Silicon, or the reverse) is
+    // detected by the kernel at exec time and THROWS here, before any 'error'
+    // event can fire. Observed for real: a cross-compiled helper left in
+    // .build/release took out init() with an unhandled rejection, leaving every
+    // sensor dead with no retry scheduled. The 'error' handler below cannot
+    // catch this; only try/catch can.
+    let h;
+    try {
+      h = spawn(bin, [], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      console.error('mac-sensors spawn threw:', e.code || e.message, '-', bin);
+      this.helperData = null;
+      restart(HELPER_FATAL_RETRY_MS);
+      return;
+    }
+    this.helper = h;
 
     // MUST exist. An unhandled 'error' on a ChildProcess is an uncaught
     // exception that takes down the whole Electron main process — so a lost
@@ -161,12 +185,18 @@ class MacProvider {
         const inf = netIfs.find(i => i.iface === n.iface) || {};
         return {
           name: n.iface,
-          down: round1((n.rx_sec || 0) / 1024 / 1024),
-          up: round1((n.tx_sec || 0) / 1024 / 1024),
+          // Rates are carried in MB/s but must NOT be rounded to 1dp here:
+          // ordinary traffic is well under 0.05 MB/s, so round1 collapsed it to
+          // 0.0 and the panel showed a permanent zero. 4dp keeps ~0.1 KB/s.
+          // systeminformation reports -1 on its first sample; a negative rate
+          // drives the panel's mirrored traffic chart through its own axis.
+          down: round4(Math.max(0, n.rx_sec || 0) / 1024 / 1024),
+          up: round4(Math.max(0, n.tx_sec || 0) / 1024 / 1024),
           speedMbit: inf.speed || null,
           state: n.operstate || inf.operstate || null,
         };
       })
+      .filter(n => n.state === 'up' || n.down > 0 || n.up > 0)
       .sort((a, b) => (b.state === 'up') - (a.state === 'up') || (b.down + b.up) - (a.down + a.up));
 
     return {
@@ -181,25 +211,76 @@ class MacProvider {
         load: load ? round1(load.currentLoad) : null,
         threads: load ? load.cpus.map(c => Math.round(c.load)) : [],
         temp: round1(this.helperVal('cpuTemp')),
-        power: null,                           // IOReport (private) — v2
-        clock: null,                           // not measurable on Apple Silicon
+        power: round1(this.helperVal('cpuPower')),
+        // Apple Silicon runs two clock domains. The performance cores are the
+        // headline figure; both are carried so the panel can show the split.
+        // The helper reports MHz; the snapshot contract is GHz (see mock.js).
+        clock: ghz(this.helperVal('pcpuClock') ?? this.helperVal('ecpuClock')),
+        pClock: ghz(this.helperVal('pcpuClock')),
+        eClock: ghz(this.helperVal('ecpuClock')),
       },
       gpu: {
         load: round1(this.helperVal('gpuLoad')),
+        // No GPU die sensor exists on Apple Silicon — see the helper for the
+        // measurement that established this. Intel Macs still report one.
         temp: round1(this.helperVal('gpuTemp')),
-        hotspot: null, power: null, clock: null,
-        vramUsed: null, vramTotal: this.static.vramTotal,
+        hotspot: null,
+        power: round1(this.helperVal('gpuPower')),
+        clock: ghz(this.helperVal('gpuClock')),
+        // Unified memory: "total" stays null because there is no dedicated
+        // pool to divide by, but resident GPU memory is a real number.
+        vramUsed: round1(this.helperVal('vramUsed')),
+        vramTotal: this.static.vramTotal,
       },
       mem: mem ? {
         total: round1(mem.total / GB),
         used: round1((mem.active || mem.used) / GB),
-        cached: mem.cached ? round1(mem.cached / GB) : null,
+        // systeminformation reports 0 on macOS; the helper computes the real
+        // figure (file-backed + purgeable) from host_statistics64.
+        cached: round1(this.helperVal('memCached')) ?? (mem.cached ? round1(mem.cached / GB) : null),
         free: round1(mem.available / GB),
         swapUsed: round1(mem.swapused / GB),
         swapTotal: round1(mem.swaptotal / GB),
       } : { total: null, used: null, cached: null, free: null, swapUsed: null, swapTotal: null },
       disks,
       net,
+      // Display frame rate. Equal to the foreground app's rate only when that
+      // app is fullscreen — see the helper for why macOS cannot do per-app.
+      fps: this.fpsSnapshot(),
+      fans: (this.helperVal('fanRpm') || []).map((rpm, i) => ({ name: `FAN ${i}`, rpm })),
+      power: {
+        system: round1(this.helperVal('sysPower')),
+        cpu: round1(this.helperVal('cpuPower')),
+        gpu: round1(this.helperVal('gpuPower')),
+      },
+      battery: this.helperVal('batteryPct') === null ? null : {
+        pct: round1(this.helperVal('batteryPct')),
+        health: round1(this.helperVal('batteryHealth')),
+        cycles: this.helperVal('batteryCycles'),
+        temp: round1(this.helperVal('batteryTemp')),
+        power: round1(this.helperVal('batteryPower')),
+        charging: this.helperVal('batteryCharging') === true,
+        external: this.helperVal('batteryExternal') === true,
+        minutes: this.helperVal('batteryMinutes'),
+      },
+    };
+  }
+
+  /// 1% low is computed here rather than in the helper: it is a property of a
+  /// window of samples, and the helper is stateless per tick.
+  fpsSnapshot() {
+    const v = this.helperVal('displayFps');
+    if (v === null) return null;
+    this.fpsHist.push(v);
+    if (this.fpsHist.length > 120) this.fpsHist.shift();
+    const sorted = [...this.fpsHist].sort((a, b) => a - b);
+    const low1 = sorted.length >= 20 ? sorted[Math.floor(sorted.length * 0.01)] : undefined;
+    return {
+      value: round1(v),
+      low1: low1 === undefined ? undefined : round1(low1),
+      app: this.helperVal('fgApp'),
+      fullscreen: this.helperVal('fgFull') === true,
+      source: 'display',
     };
   }
 

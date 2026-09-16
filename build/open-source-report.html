@@ -1,0 +1,310 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Manta Monitor — Open Source Dependencies</title>
+<!-- the same bundled fonts the app ships; this document fetches nothing either -->
+<link rel="stylesheet" href="../ui/assets/fonts/fonts.css">
+<style>
+@page { size: A4; margin: 0; }
+:root{
+  --ink:#0A1F3C; --ink2:#2C4166; --mid:#54698A; --faint:#93A3BC;
+  --rule:#D9E0EA; --paper:#FFFFFF; --wash:#F4F7FA;
+  --mit:#3AA0FF; --mpl:#FF7A1A; --lgpl:#A78BFF; --bsd:#22C3A6;
+  --apache:#E0A32E; --ofl:#3FBF6B; --ms:#8697AE; --unk:#FF3B47;
+  --lime:#B8DE1F;
+  --fd:'Rajdhani',system-ui,sans-serif; --fb:'Barlow',system-ui,sans-serif;
+  --fm:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--fb);color:#0A1F3C;background:var(--paper);-webkit-font-smoothing:antialiased}
+.page{width:210mm;height:297mm;padding:14mm 15mm 12mm;position:relative;overflow:hidden;page-break-after:always}
+.page:last-child{page-break-after:auto}
+
+/* ── masthead ─────────────────────────────────────────────────────────── */
+.mast{display:flex;align-items:flex-end;justify-content:space-between;gap:10mm;
+  border-bottom:2.5px solid #0A1F3C;padding-bottom:4mm;margin-bottom:6mm}
+.mast>div:first-child{min-width:0}
+h1{font-family:var(--fd);font-size:26pt;line-height:1;font-weight:700;letter-spacing:-.3pt}
+h1 em{font-style:normal;color:var(--mid);font-weight:500}
+.kicker{font-family:var(--fm);font-size:7pt;letter-spacing:1.6pt;color:var(--mid);
+  text-transform:uppercase;margin-bottom:2.5mm}
+.mastR{text-align:right;font-family:var(--fm);font-size:6.4pt;line-height:1.7;color:var(--faint);
+  letter-spacing:.3pt;padding-bottom:1mm;flex:0 0 auto;white-space:nowrap}
+
+.lede{font-size:9.2pt;line-height:1.55;color:#2C4166;max-width:150mm;margin-bottom:6mm}
+.lede b{font-weight:600;color:#0A1F3C}
+
+/* ── big stats ────────────────────────────────────────────────────────── */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-bottom:7mm;
+  border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.stat{padding:4.5mm 4mm 4.5mm 0;border-right:1px solid var(--rule)}
+.stat:last-child{border-right:0}
+.stat .n{font-family:var(--fd);font-size:29pt;font-weight:700;line-height:1;letter-spacing:-.5pt}
+.stat .n small{font-size:13pt;font-weight:600;color:var(--mid);margin-left:1.5pt}
+.stat .l{font-family:var(--fm);font-size:6.4pt;letter-spacing:.9pt;text-transform:uppercase;
+  color:var(--mid);margin-top:2mm;line-height:1.5}
+
+h2{font-family:var(--fd);font-size:14pt;font-weight:700;letter-spacing:.2pt;margin-bottom:1.5mm}
+h2 span{font-family:var(--fm);font-size:6.6pt;letter-spacing:1.2pt;color:var(--faint);
+  text-transform:uppercase;margin-left:3mm;vertical-align:middle;font-weight:400}
+.sub{font-size:8.4pt;line-height:1.5;color:var(--mid);margin-bottom:4mm;max-width:158mm}
+
+/* ── platform bars ────────────────────────────────────────────────────── */
+.plat{margin-bottom:3.6mm}
+.platHead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:1.4mm}
+.platName{font-family:var(--fm);font-size:8pt;font-weight:700;letter-spacing:.6pt}
+.platName i{font-style:normal;color:var(--faint);font-weight:400;margin-left:2mm;font-size:7pt}
+.platMeta{font-family:var(--fm);font-size:7pt;color:var(--mid)}
+.bar{display:flex;height:7mm;background:var(--wash);border:1px solid var(--rule);overflow:hidden}
+.bar div{display:flex;align-items:center;padding:0 2mm;font-family:var(--fm);font-size:6.4pt;
+  font-weight:700;color:#fff;white-space:nowrap;letter-spacing:.3pt}
+.bOurs{background:#0A1F3C}
+.bDep{background:var(--mit)}
+.bNone{background:transparent;color:var(--faint)!important;font-weight:400!important}
+
+/* ── licence mix ──────────────────────────────────────────────────────── */
+.mix{display:flex;height:9mm;border:1px solid var(--rule);overflow:hidden;margin-bottom:3mm}
+.mix div{display:flex;align-items:center;justify-content:center;font-family:var(--fm);
+  font-size:6.6pt;font-weight:700;color:#fff}
+.legend{display:grid;grid-template-columns:repeat(4,1fr);gap:1.6mm 4mm;margin-bottom:0}
+.lg{display:flex;align-items:flex-start;gap:2mm;font-size:7.4pt;line-height:1.35}
+.sw{width:3mm;height:3mm;flex-shrink:0;margin-top:.7mm;border-radius:.6mm}
+.lg b{font-family:var(--fm);font-size:7pt;font-weight:700;display:block}
+.lg span{color:var(--mid);font-size:6.8pt}
+
+/* ── tables ───────────────────────────────────────────────────────────── */
+table{width:100%;border-collapse:collapse;font-size:7.6pt}
+th{font-family:var(--fm);font-size:6.2pt;letter-spacing:1pt;text-transform:uppercase;
+  color:var(--mid);text-align:left;padding:0 3mm 1.6mm 0;border-bottom:1.2px solid #0A1F3C;font-weight:500}
+td{padding:1.9mm 3mm 1.9mm 0;border-bottom:1px solid var(--rule);vertical-align:top;line-height:1.35}
+td.c{font-family:var(--fm);font-size:7pt}
+td b{font-weight:600}
+.pill{display:inline-block;font-family:var(--fm);font-size:6pt;font-weight:700;color:#fff;
+  padding:.7mm 1.6mm;border-radius:.8mm;letter-spacing:.3pt;white-space:nowrap}
+.dim{color:var(--mid)}
+code{font-family:var(--fm);font-size:.94em}
+
+/* ── callouts ─────────────────────────────────────────────────────────── */
+.note{border-left:3px solid var(--lime);background:var(--wash);padding:3.5mm 4mm;
+  font-size:8pt;line-height:1.5;margin-bottom:5mm}
+.note b{font-weight:700}
+.warn{border-left-color:var(--unk);background:#FFF5F5}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6mm}
+
+.foot{position:absolute;left:15mm;right:15mm;bottom:8mm;display:flex;justify-content:space-between;
+  border-top:1px solid var(--rule);padding-top:2.5mm;
+  font-family:var(--fm);font-size:6pt;letter-spacing:.7pt;color:var(--faint);text-transform:uppercase}
+</style>
+
+<!-- ══════════════════════════ PAGE 1 ══════════════════════════ -->
+<div class="page">
+  <div class="mast">
+    <div>
+      <div class="kicker">Manta Monitor · Dependency Report</div>
+      <h1>What this is built from<br><em>— and what we owe</em></h1>
+    </div>
+    <div class="mastR">
+      macOS · Windows · Steam Deck<br>
+      Audited 16 Sep 2026<br>
+      v0.1.0
+    </div>
+  </div>
+
+  <p class="lede">
+    Manta Monitor streams live hardware telemetry to a Genki Manta over USB HID on three
+    platforms. <b>Almost all of the sensor code is first-party</b> — it reads the operating
+    system's own interfaces directly. Third-party code is concentrated in two places: the
+    Windows kernel-level sensor path, where a driver is unavoidable, and the Steam Deck, where
+    the plugin host dictates the framework.
+  </p>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="n">7,494</div>
+      <div class="l">Lines of<br>first-party code</div>
+    </div>
+    <div class="stat">
+      <div class="n">27</div>
+      <div class="l">Third-party components<br>shipped, all platforms</div>
+    </div>
+    <div class="stat">
+      <div class="n">8</div>
+      <div class="l">Distinct<br>licence families</div>
+    </div>
+    <div class="stat">
+      <div class="n">4</div>
+      <div class="l">Components with<br>unresolved terms</div>
+    </div>
+  </div>
+
+  <h2>Where the dependencies actually are <span>shipped runtime components per build</span></h2>
+  <p class="sub">
+    Build tools are excluded — they never reach a user. The native rewrites of the macOS and
+    Windows hosts removed the great majority of what the Electron builds carried.
+  </p>
+
+  <div class="plat">
+    <div class="platHead">
+      <div class="platName">macOS — native host <i>Swift, ships today</i></div>
+      <div class="platMeta">1.4 MB · 0 third-party libraries</div>
+    </div>
+    <div class="bar">
+      <div class="bOurs" style="width:6%"></div>
+      <div class="bNone" style="width:94%;padding-left:3mm">1,895 lines ours — Apple system frameworks only: Cocoa, WebKit, IOKit, IOReport, SkyLight</div>
+    </div>
+  </div>
+
+  <div class="plat">
+    <div class="platHead">
+      <div class="platName">macOS — Electron host <i>kept as fallback</i></div>
+      <div class="platMeta">148 MB · 5 npm packages + Chromium</div>
+    </div>
+    <div class="bar">
+      <div class="bOurs" style="width:1.8%"></div>
+      <div class="bDep" style="width:98.2%;padding-left:3mm">ELECTRON 33.4.11 · CHROMIUM · NODE.JS · NODE-HID · HIDAPI · SYSTEMINFORMATION</div>
+    </div>
+  </div>
+
+  <div class="plat">
+    <div class="platHead">
+      <div class="platName">Windows — native host <i>C# / .NET 4.8, in-box runtime</i></div>
+      <div class="platMeta">≈4 MB · 3 libraries</div>
+    </div>
+    <div class="bar">
+      <div class="bOurs" style="width:34%">2,181 LINES OURS</div>
+      <div class="bDep" style="width:66%">LIBREHARDWAREMONITORLIB · HIDSHARP · WEBVIEW2</div>
+    </div>
+  </div>
+
+  <div class="plat">
+    <div class="platHead">
+      <div class="platName">Steam Deck — Decky plugin <i>Python backend + React panel</i></div>
+      <div class="platMeta">≈40 KB · 3 libraries, 2 inlined</div>
+    </div>
+    <div class="bar">
+      <div class="bOurs" style="width:52%">697 LINES OURS</div>
+      <div class="bDep" style="width:48%">@DECKY/API · @DECKY/UI · REACT</div>
+    </div>
+  </div>
+
+  <div class="plat" style="margin-bottom:6mm">
+    <div class="platHead">
+      <div class="platName">Shared web UI <i>one panel, all three hosts</i></div>
+      <div class="platMeta">916 lines · 3 webfonts</div>
+    </div>
+    <div class="bar">
+      <div class="bOurs" style="width:88%">916 LINES OURS — HTML, CSS, VANILLA JS, NO FRAMEWORK</div>
+      <div class="bDep" style="width:12%;background:var(--ofl)">FONTS</div>
+    </div>
+  </div>
+
+
+  <h2>Licence mix <span>27 shipped components</span></h2>
+  <p class="sub">
+    Manta Monitor's own code is MIT. Nothing in the tree is strong copyleft — no GPL component
+    is linked into any shipped binary.
+  </p>
+
+  <div class="mix">
+    <div style="width:44.4%;background:var(--mit)">MIT × 12</div>
+    <div style="width:11.1%;background:var(--bsd)">BSD × 3</div>
+    <div style="width:11.1%;background:var(--ofl)">OFL × 3</div>
+    <div style="width:7.4%;background:var(--lgpl)">LGPL × 2</div>
+    <div style="width:3.7%;background:var(--mpl)"></div>
+    <div style="width:3.7%;background:var(--apache)"></div>
+    <div style="width:3.7%;background:var(--ms)"></div>
+    <div style="width:14.8%;background:var(--unk)">UNRESOLVED × 4</div>
+  </div>
+
+  <div class="legend">
+    <div class="lg"><i class="sw" style="background:var(--mit)"></i><div><b>MIT — 12</b><span>Electron, Node.js, node-hid, node-addon-api, pkg-prebuilds, systeminformation, React, MangoHud, PresentMon, WinSW, OxyPlot, TaskScheduler</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--bsd)"></i><div><b>BSD-style — 3</b><span>Chromium, hidapi (elected), Aga.Controls</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--ofl)"></i><div><b>SIL OFL 1.1 — 3</b><span>Rajdhani, Barlow, JetBrains Mono</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--lgpl)"></i><div><b>LGPL-2.1 — 2</b><span>@decky/api, @decky/ui</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--mpl)"></i><div><b>MPL-2.0 — 1</b><span>LibreHardwareMonitorLib</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--apache)"></i><div><b>Apache-2.0 — 1</b><span>HidSharp</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--ms)"></i><div><b>Microsoft SDK — 1</b><span>WebView2 (redistributable, not OSS)</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--unk)"></i><div><b>Unresolved — 4</b><span>PawnIO, RAMSPDToolkit-NDD, DiskInfoToolkit, BlackSharp.Core</span></div></div>
+  </div>
+
+  <div class="foot"><span>Manta Monitor — Open Source Dependency Report</span><span>Page 1 of 2</span></div>
+</div>
+
+<!-- ══════════════════════════ PAGE 2 ══════════════════════════ -->
+<div class="page">
+  <div class="mast">
+    <div>
+      <div class="kicker">Manta Monitor · Dependency Report</div>
+      <h1>Licences <em>and obligations</em></h1>
+    </div>
+    <div class="mastR">
+      27 shipped components<br>
+      8 licence families<br>
+      Full text: THIRD-PARTY-NOTICES.md
+    </div>
+  </div>
+
+  <div class="note">
+    <b>The native rewrites are the story.</b> The macOS host went from 5 npm packages plus a
+    100 MB Chromium runtime to <b>zero third-party libraries</b> — every sensor now comes from
+    an Apple framework the OS already ships. The Windows host dropped a bundled
+    LibreHardwareMonitor <em>application</em>, a third-party kernel driver installer, Intel
+    PresentMon and a service wrapper, keeping only the sensor <em>library</em>. Fewer
+    dependencies is not just smaller: it is four fewer licences to honour and one fewer
+    unresolved blocker.
+  </div>
+
+  <h2>What each obligation actually requires <span>the three that are not just attribution</span></h2>
+  <p class="sub">
+    Twenty-one of the twenty-seven components are permissive — MIT, BSD, Apache-2.0 and OFL all
+    discharge with a notice file, which <code>THIRD-PARTY-NOTICES.md</code> already provides.
+    Three carry a real condition.
+  </p>
+
+  <table style="margin-bottom:5mm">
+    <tr><th style="width:26%">Component</th><th style="width:15%">Licence</th><th>What it obliges, and how it is met</th></tr>
+    <tr>
+      <td class="c"><b>LibreHardwareMonitorLib</b><br><span class="dim">Windows sensors</span></td>
+      <td><span class="pill" style="background:var(--mpl)">MPL-2.0</span></td>
+      <td><b>File-level copyleft.</b> Does not affect Manta Monitor's own MIT files, but the licence text must ship with the binaries and the source of the covered files must be offered. Redistributed unmodified from NuGet; source is public upstream. <b>Met.</b></td>
+    </tr>
+    <tr>
+      <td class="c"><b>@decky/api, @decky/ui</b><br><span class="dim">Steam Deck panel</span></td>
+      <td><span class="pill" style="background:var(--lgpl)">LGPL-2.1</span></td>
+      <td><code>@decky/api</code> is <b>inlined into the built bundle</b> — static linking under §6, which obliges us to let users relink against a modified library. Publishing the plugin's complete source and its build recipe discharges this. A binary-only plugin would not. <b>Met.</b></td>
+    </tr>
+    <tr>
+      <td class="c"><b>hidapi</b><br><span class="dim">vendored in node-hid</span></td>
+      <td><span class="pill" style="background:var(--bsd)">BSD-3</span></td>
+      <td>Tri-licensed GPL-3.0 / BSD-style / original HIDAPI; <b>the choice is the distributor's</b>. Manta Monitor <b>elects the BSD-style licence</b>. The presence of <code>LICENSE-gpl3.txt</code> in the package does not make GPL terms apply. Recorded explicitly so it is not re-litigated. <b>Met.</b></td>
+    </tr>
+  </table>
+
+  <h2>Open items <span>must be settled before distribution</span></h2>
+  <div class="note warn" style="margin-bottom:4mm">
+    <b>All four sit in the legacy bundled-LibreHardwareMonitor path only</b> — the folder the
+    Electron Windows build shipped. The native Windows host references
+    <code>LibreHardwareMonitorLib</code> from NuGet instead, which carries none of them.
+    <b>Completing the migration away from the Electron Windows build closes all four at once.</b>
+  </div>
+
+  <table>
+    <tr><th style="width:26%">Item</th><th style="width:15%">Status</th><th>Detail</th></tr>
+    <tr>
+      <td class="c"><b>PawnIO 2.1.0.0</b><br><span class="dim">kernel driver</span></td>
+      <td><span class="pill" style="background:var(--unk)">BLOCKER</span></td>
+      <td><code>LibreHardwareMonitor.exe</code> embeds the installer as a resource and installs a <b>third-party kernel-mode driver</b> on first run, to read CPU MSRs. Redistribution and commercial terms are undetermined; written permission is required, or the driver must become a separate, disclosed, user-initiated install. The <b>library</b> does not contain the installer — it simply reports no CPU temperature when the driver is absent.</td>
+    </tr>
+    <tr>
+      <td class="c"><b>RAMSPDToolkit-NDD</b> 1.4.2<br><b>DiskInfoToolkit</b> 1.1.2<br><b>BlackSharp.Core</b> 1.0.7</td>
+      <td><span class="pill" style="background:var(--unk)">NO LICENCE</span></td>
+      <td>Three DLLs in the bundled folder carry a copyright string but <b>no declared licence</b>, and are unsigned. Upstream RAMSPDToolkit is MPL-2.0, but the <code>-NDD</code> suffix indicates a modified build, which would carry a source obligation for the modifications. Resolve with upstream, or eliminate by migrating.</td>
+    </tr>
+    <tr>
+      <td class="c"><b>Webfonts</b><br><span class="dim">Rajdhani, Barlow, JetBrains Mono</span></td>
+      <td><span class="pill" style="background:var(--ofl)">FIXED</span></td>
+      <td>Licensing was always clean (SIL OFL 1.1 permits bundling), but the panel <b>hot-linked them from <code>fonts.googleapis.com</code> at runtime</b> — breaking offline use and making a third-party request every time the panel opened. <b>Now fixed:</b> all nine Latin-subset files ship inside the app (165 KB) with the OFL text alongside. Manta Monitor makes <b>no network requests of any kind</b>.</td>
+    </tr>
+  </table>
+
+  <div class="foot"><span>Manta Monitor — Open Source Dependency Report</span><span>Page 2 of 2</span></div>
+</div>

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manta — Steam Deck setup</title>
+<style>
+  :root{
+    --bg:#0d1014; --panel:#151a21; --line:#242c36; --text:#e8edf4;
+    --dim:#9aa7b8; --faint:#6b7686; --acc:#ff7a1a; --ok:#4ec9a0;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:24px;margin:0 0 4px;letter-spacing:.2px}
+  h1 em{color:var(--acc);font-style:italic}
+  .sub{color:var(--faint);font-size:14px;margin-bottom:24px}
+  h2{font-size:15px;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);
+     margin:32px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  p{color:var(--dim);font-size:14.5px;margin:8px 0 12px}
+  .note{background:#1a1410;border-left:3px solid var(--acc);padding:10px 14px;
+        border-radius:0 6px 6px 0;font-size:14px;color:#f0d9c4;margin:14px 0}
+  .cmd{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+       margin:10px 0;overflow:hidden}
+  .cmd .lbl{padding:8px 14px;font-size:12.5px;color:var(--faint);
+            border-bottom:1px solid var(--line)}
+  .cmd .row{display:flex;align-items:stretch;gap:0}
+  .cmd code{flex:1;min-width:0;font-family:var(--mono);font-size:14.5px;
+            padding:14px;white-space:pre-wrap;word-break:break-all;color:var(--text)}
+  .cmd button{flex:0 0 auto;min-width:104px;border:0;border-left:1px solid var(--line);
+    background:#1d242d;color:var(--text);font:600 14px/1 inherit;cursor:pointer;
+    padding:0 18px;letter-spacing:.4px}
+  .cmd button:active{background:var(--acc);color:#14100c}
+  .cmd button.done{background:var(--ok);color:#05231a}
+  ol{padding-left:22px;color:var(--dim);font-size:14.5px}
+  ol li{margin:6px 0}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:8px 12px;text-align:left}
+  th{background:var(--panel);color:var(--dim);font-size:12.5px;
+     text-transform:uppercase;letter-spacing:.8px}
+  td b{color:var(--acc)}
+  .warn{color:var(--acc);font-weight:600}
+  footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--line);
+         color:var(--faint);font-size:13px}
+  #host{font-family:var(--mono);color:var(--ok)}
+  .where{display:inline-block;font-size:11px;font-weight:700;letter-spacing:1px;
+         padding:2px 7px;border-radius:3px;margin-right:8px;vertical-align:1px}
+  .where.deck{background:#1d3a2e;color:#7ee0b8}
+  .where.mac{background:#2b2336;color:#c7aef5}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1><em>MANTA</em> — Steam Deck setup</h1>
+  <div class="sub">Served from the Mac at <span id="host">this host</span> · tap COPY, paste into Konsole</div>
+
+  <div class="note">
+    Open <b>Konsole</b> in Desktop Mode (Steam button → Power → Switch to Desktop).
+    Paste with <b>Ctrl+Shift+V</b>, not Ctrl+V.
+  </div>
+
+  <h2>1 · One-time Deck setup</h2>
+  <p>A password is required — both <code>sudo</code> and <code>ssh</code> refuse to work without one.</p>
+
+  <div class="cmd"><div class="lbl"><span class="where deck">DECK</span>Set a password (you will type it twice, nothing echoes)</div>
+    <div class="row"><code>passwd</code><button>COPY</button></div></div>
+
+  <div class="cmd"><div class="lbl"><span class="where deck">DECK</span>Enable SSH so the Mac can reach the Deck</div>
+    <div class="row"><code>sudo systemctl enable --now sshd</code><button>COPY</button></div></div>
+
+  <div class="cmd"><div class="lbl"><span class="where deck">DECK</span>Show this Deck's IP — write it down, the Mac needs it</div>
+    <div class="row"><code>ip -4 addr show | grep -oP '(?&lt;=inet\s)\d+(\.\d+){3}' | grep -v 127.0.0.1</code><button>COPY</button></div></div>
+
+  <div class="cmd"><div class="lbl"><span class="where deck">DECK</span>Install Decky Loader (the plugin host)</div>
+    <div class="row"><code>curl -L https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_release.sh | sh</code><button>COPY</button></div></div>
+
+  <h2>2 · Run the probe — do this before anything else</h2>
+  <p>
+    Nothing in the Deck codebase has ever run on real hardware. Every VID/PID, hwmon path,
+    RAPL node and hidraw write is an assumption until this says otherwise. It downloads from
+    this Mac, so no SSH and no typing a long URL.
+  </p>
+  <p>
+    Both commands <code>tee</code> into <code>/tmp/</code>, so the output survives the terminal
+    being closed and can be pulled over to the Mac in step 4 instead of retyped.
+  </p>
+
+  <div class="cmd"><div class="lbl"><span class="where deck">DECK</span>Inventory — sensors, USB, hwmon, battery, GPU, MangoHud</div>
+    <div class="row"><code id="c-probe">curl -sO http://HOST/probe.sh && bash probe.sh 2>&amp;1 | tee /tmp/manta-probe.txt</code><button>COPY</button></div></div>
+
+  <div class="note">
+    Plug the Manta in by <b>USB, wired / native mode</b> before the next one.
+  </div>
+
+  <div class="cmd"><div class="lbl"><span class="where deck">DECK</span>Transport test — the decisive question</div>
+    <div class="row"><code id="c-send">curl -sO http://HOST/probe.sh && bash probe.sh --send 2>&amp;1 | tee /tmp/manta-send.txt</code><button>COPY</button></div></div>
+
+  <p>
+    <span class="warn">Watch the pad's screen, not the terminal.</span>
+    A syscall can succeed while the firmware ignores the report, so the screen is ground truth.
+    It steps the CPU field 41 → 42 → 43 with four seconds between each.
+  </p>
+
+  <table>
+    <tr><th>Pad ends on</th><th>What it means</th></tr>
+    <tr><td><b>41</b></td><td><code>write()</code> works — the current code path is sound</td></tr>
+    <tr><td><b>42</b></td><td>ship the <code>HIDIOCSOUTPUT</code> ioctl — matches the spec's SET_REPORT(Output)</td></tr>
+    <tr><td><b>43</b></td><td><code>HIDIOCSFEATURE</code> works, but flag it to the factory — the spec says Output</td></tr>
+    <tr><td><b>unchanged</b></td><td>firmware ask: add an interrupt OUT endpoint</td></tr>
+  </table>
+
+  <p>
+    Linux <code>write()</code> on hidraw needs an interrupt OUT endpoint and returns
+    <code>-ENOSYS</code> without one, while Windows hidapi silently turns the same call into a
+    control transfer. <b>The Windows app working tells you nothing here.</b>
+  </p>
+
+  <h2>3 · Run it three times</h2>
+  <ol>
+    <li><b>Pad wired, native mode</b> — the baseline, and the transport answer.</li>
+    <li><b>2.4G dongle instead of the pad</b> — decides whether the docked-Deck case works.
+        The docs contradict each other here, so this settles it.</li>
+    <li><b>Pad in an emulation mode</b> (GameCube / DS4 / …) — captures those VID/PIDs so the
+        UI can say "Manta is in DS4 mode" instead of "No pad".</li>
+  </ol>
+  <p>Save each output. Together they answer every open Deck question.</p>
+
+  <h2>4 · Then, back on the Mac</h2>
+  <div class="note">
+    Everything below runs on the <b>Mac</b>, in the Mac's own Terminal. If your prompt
+    reads <code>deck@steamdeck</code> you are still inside an SSH session — type
+    <code>exit</code> first. <code>hostname</code> tells you which machine you are on.
+  </div>
+
+  <div class="cmd"><div class="lbl"><span class="where mac">MAC</span>Install your SSH key so nothing prompts for a password again</div>
+    <div class="row"><code>ssh-copy-id -i ~/.ssh/id_ed25519.pub deck@steamdeck.local</code><button>COPY</button></div></div>
+
+  <div class="cmd"><div class="lbl"><span class="where mac">MAC</span>Pull the probe output over for review (quoted — zsh would expand the * locally)</div>
+    <div class="row"><code>scp 'deck@steamdeck.local:/tmp/manta-*.txt' ~/Desktop/</code><button>COPY</button></div></div>
+
+  <div class="cmd"><div class="lbl"><span class="where mac">MAC</span>Deploy the plugin (the build is already done)</div>
+    <div class="row"><code id="c-deploy">bash deck/deploy.sh steamdeck.local</code><button>COPY</button></div></div>
+
+  <div class="cmd"><div class="lbl"><span class="where mac">MAC</span>Follow the backend log while testing</div>
+    <div class="row"><code>ssh deck@steamdeck.local journalctl -u plugin_loader -f</code><button>COPY</button></div></div>
+
+  <p>
+    <code>steamdeck.local</code> works instead of an IP address because SteamOS advertises
+    itself over mDNS — and unlike the IP it survives the router handing out a new lease.
+  </p>
+  <p>On the Deck: Quick Access (<b>…</b>) → Decky → Manta Link.</p>
+
+  <footer>
+    Page served by <code>deck/serve-setup.sh</code> from the Mac.
+    Stop it with Ctrl+C when you're done — it is reachable by anything on this network.
+  </footer>
+</div>
+
+<script>
+  // The page knows its own origin, so the probe commands point at whichever
+  // address the Deck actually reached this Mac on — no hand-edited IPs.
+  var origin = location.host || 'HOST';
+  document.getElementById('host').textContent = origin;
+  ['c-probe', 'c-send'].forEach(function (id) {
+    var el = document.getElementById(id);
+    el.textContent = el.textContent.replace('HOST', origin);
+  });
+
+  // Plain http:// on a LAN IP is not a secure context, so navigator.clipboard
+  // is undefined here. execCommand is deprecated but is what actually works.
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      ok ? resolve() : reject(new Error('copy blocked'));
+    });
+  }
+
+  document.querySelectorAll('.cmd button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var code = btn.parentNode.querySelector('code');
+      copyText(code.textContent).then(function () {
+        btn.textContent = 'COPIED';
+        btn.className = 'done';
+      }).catch(function () {
+        // Last resort: select it so a long-press / Ctrl+C still works.
+        var r = document.createRange();
+        r.selectNodeContents(code);
+        var s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+        btn.textContent = 'SELECTED';
+      });
+      setTimeout(function () { btn.textContent = 'COPY'; btn.className = ''; }, 2000);
+    });
+  });
+</script>
+</body>
+</html>

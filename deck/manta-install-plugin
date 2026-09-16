@@ -1,0 +1,14 @@
+#!/bin/bash
+# Installed to /usr/local/bin on the Deck and granted NOPASSWD sudo by
+# deck/enable-passwordless-deploy.sh. Deliberately takes NO arguments: the only
+# caller-controlled input is the staged payload path, which is fixed below.
+set -euo pipefail
+STAGE=/tmp/manta-link-deploy/manta-link
+DEST=/home/deck/homebrew/plugins/manta-link
+[ -d "$STAGE" ] || { echo "nothing staged at $STAGE" >&2; exit 1; }
+rm -rf "$DEST"
+cp -r "$STAGE" "$DEST"
+chown -R root:root "$DEST"
+rm -rf /tmp/manta-link-deploy
+systemctl restart plugin_loader
+echo "manta-link installed"

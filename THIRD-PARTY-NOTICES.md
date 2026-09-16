@@ -83,11 +83,23 @@ per-game launch options.
 
 ## Fonts
 
-Rajdhani, Barlow and JetBrains Mono — **SIL Open Font License 1.1**.
+| Font | Copyright | Licence |
+|---|---|---|
+| Rajdhani | © 2014 Indian Type Foundry | SIL OFL 1.1 |
+| Barlow | © 2017 The Barlow Project Authors | SIL OFL 1.1 |
+| JetBrains Mono | © 2020 The JetBrains Mono Project Authors | SIL OFL 1.1 |
 
-Currently hot-linked from `fonts.googleapis.com` at runtime, which must change:
-it breaks offline use and constitutes a third-party data transfer on every
-launch. To be self-hosted before release, with the OFL text shipped alongside.
+**Bundled, not fetched.** All three ship inside the application as Latin-subset
+`.woff2` files under `ui/assets/fonts/`, with the OFL text in
+`ui/assets/fonts/OFL.txt`. 165 KB for nine files.
+
+They were previously hot-linked from `fonts.googleapis.com` at runtime. That
+broke offline use and meant a local hardware monitor made an outbound request
+to a third party every time the panel opened. **Manta Monitor now makes no
+network requests of any kind** — it reads local hardware and writes to a USB
+device. The only remaining outbound URL anywhere in the shipped code is the
+Microsoft WebView2 download page, opened in the user's browser only if they
+answer Yes to a prompt shown when that runtime is missing.
 
 ---
 

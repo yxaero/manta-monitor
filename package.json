@@ -16,7 +16,9 @@
     "build:dir": "electron-builder --win --dir",
     "paths": "electron . --paths",
     "check:protocol": "node scripts/check-protocol.js",
-    "test": "node scripts/check-protocol.js"
+    "test": "node scripts/check-protocol.js",
+    "build:helper": "bash scripts/build-mac-helper.sh",
+    "build:mac": "npm run build:helper && electron-builder --mac"
   },
   "devDependencies": {
     "electron": "^33.2.0",

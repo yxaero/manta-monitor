@@ -9,6 +9,12 @@ import {
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
+// tsconfig uses "jsx": "react", so every JSX tag compiles to React.createElement
+// and needs React itself in scope. Without this import rollup never rewrites
+// those calls onto Decky's SP_REACT global (the way it does for the named hooks
+// below), leaving a bare `React` that does not exist at runtime — the panel dies
+// with "React is not defined" while the Python backend logs nothing at all.
+import * as React from "react";
 import { useEffect, useState } from "react";
 
 type Telemetry = {
@@ -25,6 +31,12 @@ const setupMangohud = callable<[], string>("setup_mangohud");
 
 const f = (v: number | null | undefined, suffix = "", digits = 0) =>
   v === null || v === undefined ? "—" : v.toFixed(digits) + suffix;
+
+// Watts are small on a handheld — the APU idles near 1 W and a whole game is
+// often under 10. At 0 decimals everything interesting collapsed to "1 W" or
+// "0 W", so single-digit values get one decimal and larger ones stay compact.
+const w = (v?: number | null) =>
+  v === null || v === undefined ? "—" : (v < 10 ? v.toFixed(1) : v.toFixed(0)) + " W";
 
 function Content() {
   const [st, setSt] = useState<Status | null>(null);
@@ -62,12 +74,12 @@ function Content() {
       <PanelSection title="TELEMETRY">
         <PanelSectionRow>
           <div className={staticClasses.Text}>
-            CPU {f(tele.cpu, "%")} · {f(tele.cpuTemp, "°C")} · {f(tele.cpuPower, " W")}
+            CPU {f(tele.cpu, "%")} · {f(tele.cpuTemp, "°C")} · {w(tele.cpuPower)}
           </div>
         </PanelSectionRow>
         <PanelSectionRow>
           <div className={staticClasses.Text}>
-            GPU {f(tele.gpu, "%")} · {f(tele.gpuTemp, "°C")} · {f(tele.gpuPower, " W")}
+            GPU {f(tele.gpu, "%")} · {f(tele.gpuTemp, "°C")} · {w(tele.gpuPower)}
           </div>
         </PanelSectionRow>
         <PanelSectionRow>
@@ -95,8 +107,10 @@ function Content() {
         )}
         <PanelSectionRow>
           <div className={staticClasses.Text} style={{ fontSize: "11px", opacity: 0.6 }}>
-            FPS needs per-frame logs. If none appear, add "mangohud %command%" to
-            the game's launch options.
+            FPS comes from MangoHud's per-frame logs. Steam's Gaming Mode already
+            runs games under MangoHud, so the button above is normally all that is
+            needed — no per-game launch options. Desktop Mode does not, so there
+            add "mangohud %command%" to the game's launch options.
           </div>
         </PanelSectionRow>
       </PanelSection>

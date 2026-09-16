@@ -30,14 +30,21 @@ const clampByte = v => (v === null || v === undefined || Number.isNaN(v))
 // Normative spec: protocol/sysmon-v1.md
 function encodeSysmon(s) {
   const buf = Buffer.alloc(64);
+  // Every field is reached through an optional chain. A provider that fails
+  // mid-read can hand back a snapshot missing whole sections, and a bare
+  // s.cpu.load then threw a TypeError inside setInterval — which in Electron
+  // is an unhandled exception in the main process, i.e. the whole app dies
+  // rather than one frame being skipped.
+  const o = s || {};
+  const mem = o.mem || {}, gpu = o.gpu || {}, cpu = o.cpu || {};
   buf[0] = REPORT_ID; buf[1] = 0x01; buf[2] = 0x01;
-  buf[3] = clampByte(s.cpu.load);
-  buf[4] = clampByte(s.gpu.load);
-  buf[5] = clampByte(s.mem.total ? (s.mem.used / s.mem.total) * 100 : null);
-  buf[6] = clampByte(s.gpu.vramTotal ? (s.gpu.vramUsed / s.gpu.vramTotal) * 100 : null);
-  buf[7] = clampByte(s.cpu.temp);
-  buf[8] = clampByte(s.fps ? s.fps.value : null); // 255 = "≥255", 0 = no data
-  buf[9] = clampByte(s.gpu.temp);
+  buf[3] = clampByte(cpu.load);
+  buf[4] = clampByte(gpu.load);
+  buf[5] = clampByte(mem.total ? (mem.used / mem.total) * 100 : null);
+  buf[6] = clampByte(gpu.vramTotal ? (gpu.vramUsed / gpu.vramTotal) * 100 : null);
+  buf[7] = clampByte(cpu.temp);
+  buf[8] = clampByte(o.fps ? o.fps.value : null); // 255 = "≥255", 0 = no data
+  buf[9] = clampByte(gpu.temp);
   return buf;
 }
 
@@ -111,7 +118,9 @@ class MantaLink {
     this.rescan();
     const s = this.latest;
     if (!s || !this.devs.size) return;
-    const arr = Array.from(encodeSysmon(s));
+    let arr;
+    try { arr = Array.from(encodeSysmon(s)); }
+    catch (e) { console.error('encode failed:', e.message); return; }
     for (const [p, dev] of this.devs) {
       try { dev.write(arr); }
       catch (e) { this.dropOne(p); }  // unplugged / mode switch — rescan next tick

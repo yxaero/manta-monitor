@@ -16,6 +16,7 @@ import glob
 import json
 import math
 import os
+import struct
 import time
 
 import decky  # type: ignore
@@ -88,17 +89,31 @@ class Sensors:
         self.prev_stat = None
         self.prev_energy = None          # (uj, ts) for RAPL power
         self.hw_cpu_temp = None          # resolved hwmon paths
+        self.cpu_temp_src = None         # which hwmon it came from
         self.hw_gpu_temp = None
         self.hw_gpu_power = None
+        self.hw_fan = None
         self.drm = None
+        self.gpu_metrics_path = None
         self.rapl = None
+        self.rapl_fd = None              # held open — see discover()
+        self._last_gm = None             # last good metrics table read
         self.discover()
 
     def discover(self):
+        # Measured on SteamOS 6.18.42-valve2: there is NO k10temp on the Deck.
+        # The plan assumed k10temp/temp1_input for CPU temperature and it simply
+        # does not exist, which would have left cpuTemp at "—" forever. Van Gogh
+        # is a single package, so the amdgpu "edge" sensor is the honest die
+        # temperature for both halves; acpitz is the last resort. k10temp is
+        # still preferred first so this keeps working on a non-Deck AMD host.
+        cands = {}
         for m in glob.glob("/sys/class/hwmon/hwmon*"):
             name = read_file(os.path.join(m, "name"))
-            if name == "k10temp" and not self.hw_cpu_temp:
-                self.hw_cpu_temp = os.path.join(m, "temp1_input")
+            if not name:
+                continue
+            if name in ("k10temp", "amdgpu", "acpitz") and os.path.exists(os.path.join(m, "temp1_input")):
+                cands.setdefault(name, os.path.join(m, "temp1_input"))
             if name == "amdgpu":
                 if os.path.exists(os.path.join(m, "temp1_input")):
                     self.hw_gpu_temp = os.path.join(m, "temp1_input")
@@ -106,17 +121,46 @@ class Sensors:
                     if os.path.exists(os.path.join(m, p)):
                         self.hw_gpu_power = os.path.join(m, p)
                         break
-        for c in glob.glob("/sys/class/drm/card*/device"):
-            if os.path.exists(os.path.join(c, "gpu_busy_percent")):
-                self.drm = c
+            # The fan the plan called one of the two sensors a handheld
+            # obviously wants. It exists; nothing was reading it.
+            if name == "steamdeck_hwmon" and os.path.exists(os.path.join(m, "fan1_input")):
+                self.hw_fan = os.path.join(m, "fan1_input")
+        for src in ("k10temp", "amdgpu", "acpitz"):
+            if src in cands:
+                self.hw_cpu_temp, self.cpu_temp_src = cands[src], src
                 break
+
+        # Card numbering is not stable and is not always 0: a Steam machine with
+        # a discrete card, or simply a different probe order, puts amdgpu on
+        # card1. The metrics table was hardcoded to card0, so on any such host it
+        # silently fell back to the spiky gpu_busy_percent path the table exists
+        # to replace.
+        for c in sorted(glob.glob("/sys/class/drm/card*/device")):
+            if os.path.exists(os.path.join(c, "gpu_metrics")):
+                self.drm, self.gpu_metrics_path = c, os.path.join(c, "gpu_metrics")
+                break
+            if self.drm is None and os.path.exists(os.path.join(c, "gpu_busy_percent")):
+                self.drm = c
         for r in glob.glob("/sys/class/powercap/*"):
             n = read_file(os.path.join(r, "name"))
             if n in ("package-0", "psys") and os.path.exists(os.path.join(r, "energy_uj")):
                 self.rapl = os.path.join(r, "energy_uj")
                 break
-        log.info(f"sensors: cpu_temp={self.hw_cpu_temp} gpu_temp={self.hw_gpu_temp} "
-                 f"gpu_power={self.hw_gpu_power} drm={self.drm} rapl={self.rapl}")
+        # energy_uj is -r-------- (root only) on this kernel — confirmed by the
+        # probe. Open the descriptor once, now, while we still have privilege;
+        # re-opening by path each tick would break the moment the backend drops
+        # to a lower-privileged context.
+        if self.rapl:
+            try:
+                self.rapl_fd = os.open(self.rapl, os.O_RDONLY)
+            except OSError as e:
+                log.warning(f"rapl open failed ({e}) - cpuPower will be unavailable")
+                self.rapl_fd = None
+
+        log.info(f"sensors: cpu_temp={self.hw_cpu_temp} (src={self.cpu_temp_src}) "
+                 f"gpu_temp={self.hw_gpu_temp} gpu_power={self.hw_gpu_power} "
+                 f"fan={self.hw_fan} drm={self.drm} metrics={self.gpu_metrics_path} rapl={self.rapl} "
+                 f"rapl_fd={'open' if self.rapl_fd is not None else 'none'}")
 
     def cpu_load(self):
         line = read_file("/proc/stat")
@@ -149,39 +193,128 @@ class Sensors:
             return None
 
     def cpu_power(self):
-        if not self.rapl:
+        if self.rapl_fd is None:
             return None
-        uj, now = read_int(self.rapl), time.monotonic()
-        if uj is None:
+        try:
+            # pread from the retained fd rather than open() by path
+            uj = int(os.pread(self.rapl_fd, 32, 0).split(b"\n")[0])
+        except (OSError, ValueError):
             return None
+        now = time.monotonic()
         prev, self.prev_energy = self.prev_energy, (uj, now)
         if prev and now > prev[1] and uj >= prev[0]:
             return (uj - prev[0]) / 1e6 / (now - prev[1])
         return None
 
     def snapshot(self):
+        # ORDER MATTERS. The metrics table must be read before any other amdgpu
+        # sysfs node. Measured on Van Gogh, 8 reads a second apart:
+        #   gpu_metrics alone ............ 39,36,36,37,37,30,45,42   0 zeros
+        #   gpu_busy_percent/hwmon first . 35, 0, 0, 0,32, 0,99,31   4 zeros + a bogus 99
+        #   gpu_metrics first ............ 38,35,30,28,23,34,47,37   0 zeros
+        # Touching gpu_busy_percent or the amdgpu hwmon nodes disturbs the SMU
+        # table sampling, so the panel showed 0% and 100% at random even though
+        # the table itself is stable. Read it first, and when it works do not
+        # read the redundant nodes at all — it supplies temp, power and load.
+        gm = gpu_metrics(self.gpu_metrics_path)
+        if gm:
+            self._last_gm = gm
+        else:
+            gm = self._last_gm
+
         s = {
             "cpu": self.cpu_load(),
             "ram": self.mem_pct(),
             "cpuTemp": None, "gpuTemp": None, "gpu": None,
             "vram": None, "cpuPower": self.cpu_power(), "gpuPower": None,
+            "fanRpm": None, "socketPower": None,
         }
-        t = read_int(self.hw_cpu_temp) if self.hw_cpu_temp else None
-        if t is not None:
-            s["cpuTemp"] = t / 1000.0
-        t = read_int(self.hw_gpu_temp) if self.hw_gpu_temp else None
-        if t is not None:
-            s["gpuTemp"] = t / 1000.0
-        p = read_int(self.hw_gpu_power) if self.hw_gpu_power else None
-        if p is not None:
-            s["gpuPower"] = p / 1e6
+
+        if gm:
+            for k in ("gpu", "gpuPower", "cpuPower", "gpuTemp", "cpuTemp"):
+                if gm.get(k) is not None:
+                    s[k] = gm[k]
+            s["socketPower"] = gm.get("socketPower")
+        else:
+            # No metrics table (older kernel, or a discrete card): fall back to
+            # the per-node sysfs values, spiky as gpu_busy_percent is.
+            t = read_int(self.hw_cpu_temp) if self.hw_cpu_temp else None
+            if t is not None:
+                s["cpuTemp"] = t / 1000.0
+            t = read_int(self.hw_gpu_temp) if self.hw_gpu_temp else None
+            if t is not None:
+                s["gpuTemp"] = t / 1000.0
+            p = read_int(self.hw_gpu_power) if self.hw_gpu_power else None
+            if p is not None:
+                s["gpuPower"] = p / 1e6
+            if self.drm:
+                s["gpu"] = read_int(os.path.join(self.drm, "gpu_busy_percent"))
+
+        # Fan is a different hwmon (steamdeck_hwmon) and does not disturb amdgpu.
+        if self.hw_fan:
+            s["fanRpm"] = read_int(self.hw_fan)
         if self.drm:
-            s["gpu"] = read_int(os.path.join(self.drm, "gpu_busy_percent"))
             used = read_int(os.path.join(self.drm, "mem_info_vram_used"))
             total = read_int(os.path.join(self.drm, "mem_info_vram_total"))
             if used is not None and total:
                 s["vram"] = 100.0 * used / total
         return s
+
+
+# ── AMD GPU metrics table ────────────────────────────────────────────────────
+# Measured against SteamOS's own overlay on Van Gogh, and the sysfs sources the
+# plugin used before were all wrong for an APU:
+#
+#   gpu_busy_percent  is an instantaneous GRBM sample. Ten reads 200 ms apart:
+#                     49 0 0 100 0 0 99 0 0 73. Polled once a second it is a
+#                     coin flip — it reported 99% while the overlay said 29%.
+#   power1_average    is labelled slowPPT: the whole-APU package budget, not the
+#                     GPU. It read 7.1 W while real GPU draw was 1.0 W.
+#   RAPL package-0    is likewise the whole socket, so cpuPower read ~6 W
+#                     against the overlay's 1.5 W.
+#
+# The metrics table carries pre-averaged, correctly-attributed values and is
+# what MangoHud itself uses on APUs. Offsets verified by dumping the struct and
+# matching fields against the overlay, not by trusting the header layout.
+# Format revision 2 is the APU table (v2_1..v2_4 share this prefix).
+
+_U16_INVALID = 0xFFFF
+
+
+def gpu_metrics(path):
+    """Averaged GPU/CPU figures from the amdgpu metrics table, or None."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            d = f.read()
+        if len(d) < 48:
+            return None
+        _size, fmt_rev, _content = struct.unpack_from("<HBB", d, 0)
+        if fmt_rev != 2:                      # not the APU layout
+            return None
+        t_gfx, t_soc = struct.unpack_from("<HH", d, 4)
+        gfx_act = struct.unpack_from("<H", d, 28)[0]
+        sock_w, cpu_w, _soc_w, gfx_w = struct.unpack_from("<HHHH", d, 40)
+        # The SMU sometimes hands back a table that has not been populated:
+        # every field reads 0, including average_socket_power, which cannot be
+        # zero on a running APU. Observed roughly one read in three at 1 Hz, and
+        # it made the panel flick between a correct 34% and a bogus 0%. Treat a
+        # zero socket power as "no sample yet" so the caller reuses the last
+        # good one rather than publishing a zero.
+        if sock_w == 0 or sock_w == _U16_INVALID:
+            return None
+        ok = lambda v: v != _U16_INVALID
+        return {
+            "gpuTemp": t_gfx / 100.0 if ok(t_gfx) else None,
+            "cpuTemp": t_soc / 100.0 if ok(t_soc) else None,
+            "gpu": float(gfx_act) if ok(gfx_act) and gfx_act <= 100 else None,
+            "gpuPower": gfx_w / 1000.0 if ok(gfx_w) else None,
+            "cpuPower": cpu_w / 1000.0 if ok(cpu_w) else None,
+            "socketPower": sock_w / 1000.0 if ok(sock_w) else None,
+        }
+    except (OSError, struct.error, ValueError):
+        return None
 
 
 # ── FPS from MangoHud per-frame CSV logs ─────────────────────────────────────
@@ -198,6 +331,27 @@ class MangoTail:
         files = glob.glob(os.path.join(FPS_DIR, "*.csv"))
         return max(files, key=os.path.getmtime) if files else None
 
+    def prune(self, keep=3, max_age=3600):
+        """Delete stale MangoHud logs.
+
+        FPS_DIR is under /tmp, which on SteamOS is tmpfs — these files are held
+        in RAM. MangoHud writes a fresh CSV per game launch at log_interval=100
+        (~36k lines an hour) and nothing ever removed them, so a handheld with
+        16 GB of shared memory slowly gave it away to dead logs between reboots.
+        Only the newest few are ever read.
+        """
+        try:
+            files = glob.glob(os.path.join(FPS_DIR, "*.csv"))
+        except OSError:
+            return
+        now = time.time()
+        for f in sorted(files, key=os.path.getmtime, reverse=True)[keep:]:
+            try:
+                if now - os.path.getmtime(f) > max_age:
+                    os.unlink(f)
+            except OSError:
+                pass
+
     def sample(self):
         path = self.newest()
         if not path:
@@ -210,20 +364,29 @@ class MangoTail:
                 size = f.tell()
                 f.seek(max(0, size - 32768))
                 tail = f.read().decode("utf-8", "replace").split("\n")
-            if path != self.path:
-                self.path, self.cols = path, None
+            if path != self.path or not self.cols:
+                # Only latch self.path once the header actually parsed. The old
+                # code set it first, so if the header was not yet flushed — the
+                # normal case for the first moment of a fresh log — cols stayed
+                # None and `path != self.path` was false ever after. FPS then
+                # stayed dead for the lifetime of that file, with no error.
+                cols = None
                 with open(path) as f:
                     for ln in f.read(4096).split("\n"):
                         low = ln.lower()
                         if "fps" in low and "frametime" in low:
-                            self.cols = [c.strip().lower() for c in ln.split(",")]
+                            cols = [c.strip().lower() for c in ln.split(",")]
                             break
-            if not self.cols:
-                return None
+                if not cols:
+                    return None            # retry on the next tick
+                self.path, self.cols = path, cols
             ifps = self.cols.index("fps") if "fps" in self.cols else None
             ift = self.cols.index("frametime") if "frametime" in self.cols else None
             rows = []
-            for ln in tail:
+            # Only the last 120 samples are used below; at log_interval=100ms a
+            # 32 KB tail is a few thousand lines, so parsing all of them every
+            # second was ~95% wasted float() calls.
+            for ln in tail[-150:]:
                 p = ln.split(",")
                 if len(p) < len(self.cols):
                     continue
@@ -274,10 +437,24 @@ class MangoTail:
 class Pads:
     def __init__(self):
         self.fds = {}    # /dev/hidrawN -> fd
+        self._scan_key = None     # set of hidraw dirs the cache was built from
+        self._scan_hit = []
 
     def matching_nodes(self):
+        # This runs every tick, sending or not. Re-reading uevent and
+        # report_descriptor for every hidraw node once a second is pure waste:
+        # the answer only changes when a device is plugged or unplugged, and
+        # that is visible far more cheaply as a change in the directory listing.
+        key = tuple(sorted(glob.glob("/sys/class/hidraw/hidraw*")))
+        if key == self._scan_key:
+            return list(self._scan_hit)
+        hits = self._scan(key)
+        self._scan_key, self._scan_hit = key, hits
+        return list(hits)
+
+    def _scan(self, key):
         nodes = []
-        for h in glob.glob("/sys/class/hidraw/hidraw*"):
+        for h in key:
             uevent = (read_file(os.path.join(h, "device", "uevent")) or "").upper()
             if VIDPID not in uevent:
                 continue
@@ -335,6 +512,7 @@ class Plugin:
         self.sending = False
         self.latest = {}
         self.pad_count = 0
+        self.last_prune = 0.0
         try:
             with open(SETTINGS) as f:
                 self.sending = bool(json.load(f).get("send", False))
@@ -347,6 +525,9 @@ class Plugin:
         while True:
             try:
                 s = self.sensors.snapshot()
+                if time.monotonic() - self.last_prune > 600:
+                    self.last_prune = time.monotonic()
+                    self.mango.prune()
                 fps = self.mango.sample()
                 s["fps"] = fps.get("fps") if fps else None
                 s["low1"] = fps.get("low1") if fps else None

@@ -29,40 +29,250 @@ let tray = null, panel = null;
 let settings, provider, link, fpsClient;
 let latest = null;
 let sampleTimer = null;
-const trayHist = [];        // short CPU history for the tray icon bars
+const trayHist = {};        // per-metric history for the menu-bar graphs
 
 // ── tray icon: live CPU bar wall, dot when the Manta link is armed ──────────
 const ACCENT_RGB = {
   mono: [242, 245, 250], lime: [200, 241, 53], orange: [255, 122, 26],
   red: [255, 59, 71], blue: [58, 160, 255], aqua: [52, 226, 196], violet: [167, 139, 255],
 };
+// What the menu bar can show. `pct` normalises to 0-100 for the graph; `text`
+// is the compact numeric form. `scale` marks metrics with no natural ceiling
+// (throughput), which are auto-ranged against their own running peak.
+const TRAY_METRICS = {
+  cpu:  { label: 'CPU',  color: null,            pct: s => s.cpu.load,
+          text: s => n(s.cpu.load, '%') },
+  ram:  { label: 'RAM',  color: [58, 160, 255],  pct: s => (s.mem.total ? s.mem.used / s.mem.total * 100 : null),
+          text: s => (s.mem.total ? Math.round(s.mem.used / s.mem.total * 100) + '%' : '—') },
+  gpu:  { label: 'GPU',  color: [167, 139, 255], pct: s => s.gpu.load,
+          text: s => n(s.gpu.load, '%') },
+  temp: { label: 'TEMP', color: [255, 122, 26],  pct: s => (s.cpu.temp === null ? null : (s.cpu.temp - 30) / 70 * 100),
+          text: s => n(s.cpu.temp, '°') },
+  net:  { label: 'NET',  color: [52, 226, 196],  scale: true,
+          pct: s => (s.net[0] ? (s.net[0].down || 0) + (s.net[0].up || 0) : null),
+          text: s => (s.net[0] ? f1(s.net[0].down) + 'M' : '—') },
+  disk: { label: 'DISK', color: [255, 194, 77],  scale: true,
+          pct: s => (s.disks[0] ? (s.disks[0].read || 0) + (s.disks[0].write || 0) : null),
+          text: s => (s.disks[0] ? Math.round((s.disks[0].read || 0) + (s.disks[0].write || 0)) + 'M' : '—') },
+  bat:  { label: 'BATT', color: [90, 220, 130],  pct: s => (s.battery ? s.battery.pct : null),
+          text: s => (s.battery ? Math.round(s.battery.pct) + '%' : '—') },
+};
+const n = (v, suf) => (v === null || v === undefined ? '—' : Math.round(v) + suf);
+const f1 = v => (v === null || v === undefined ? '—' : (Math.round(v * 10) / 10).toFixed(1));
+
+function menubarCfg() {
+  const m = settings.get('menubar') || {};
+  const metrics = (m.metrics || ['cpu']).filter(id => TRAY_METRICS[id]);
+  return { metrics: metrics.length ? metrics : ['cpu'], graph: m.graph || 'levels',
+           text: m.text !== false, ticks: m.ticks !== false };
+}
+
+const SEG = 32, GAP = 8, H = 32, BASE = 29, TOP = 3;   // @2x pixels
+const SQ = 36;                                         // 18pt at @2x — the menu bar's usable height
+const TILT = Math.tan(17 * Math.PI / 180);             // matches the wordmark's slant
+const TRACK_RGB = [150, 155, 168];                     // neutral backing for every column
+
+// The wordmark's leading M, lifted from the same asset the panel masks. The
+// glyph ends at 504/1956 of the artwork — measured, not eyeballed: the A's ink
+// starts at 505 and only in the lower third, because the italic slant makes the
+// two overlap in column projection. Kept as a fraction so a re-exported logo at
+// a different resolution still crops correctly.
+// Vertical crop alone cannot isolate it: at the top the M's right stem spans
+// x 428-503 while at the bottom the following A's leg spans 460-532, so the two
+// overlap in x. The M's own trailing edge is a straight line though — 503 at the
+// cap, 413 at the baseline, i.e. 16.8°, the font's italic angle — so a shear cut
+// along it separates them exactly. All values are fractions of the artwork so a
+// re-exported logo at another resolution still crops correctly.
+const LOGO_M = {
+  crop: 504 / 1956,          // crop width, fraction of the full wordmark
+  edgeTop: 503 / 504,        // trailing edge at the cap, fraction of the crop
+  edgeBase: 413 / 504,       // ...and at the baseline
+  pad: 0.03,                 // keep the stroke's own antialiased edge
+  scale: 0.7,                // drawn at 70% of the square's height
+};
+let logoM;                                             // undefined = not tried
+function logoMBitmap() {
+  if (logoM !== undefined) return logoM;
+  logoM = null;
+  try {
+    const img = nativeImage.createFromPath(path.join(__dirname, '..', 'ui', 'assets', 'manta-logo.png'));
+    if (img.isEmpty()) return logoM;
+    const { width, height } = img.getSize();
+    const mw = Math.max(1, Math.round(width * LOGO_M.crop));
+    const h = Math.max(1, Math.round(SQ * LOGO_M.scale));
+    const w = Math.max(1, Math.round(mw * h / height));
+    const scaled = img.crop({ x: 0, y: 0, width: mw, height }).resize({ width: w, height: h, quality: 'best' });
+    const bmp = scaled.toBitmap();                     // BGRA
+    // shear cut: drop everything right of the M's trailing edge (the A's foot)
+    for (let y = 0; y < h; y++) {
+      const t = h > 1 ? y / (h - 1) : 0;
+      const edge = (LOGO_M.edgeTop + (LOGO_M.edgeBase - LOGO_M.edgeTop) * t + LOGO_M.pad) * w;
+      for (let x = Math.ceil(edge); x < w; x++) bmp[(y * w + x) * 4 + 3] = 0;
+    }
+    logoM = { w, h, bmp };
+  } catch (e) { logoM = null; }
+  return logoM;
+}
+
 function drawTrayIcon() {
-  const W = 32, H = 32;
-  const img = Buffer.alloc(W * H * 4);           // transparent
+  const cfg = menubarCfg();
   const acc = ACCENT_RGB[settings.get('theme').accent] || ACCENT_RGB.lime;
+
+  // Graph off: show the Manta M instead of an empty sliver. The asset is an
+  // alpha mask, so only its coverage is used and the colour comes from the
+  // accent, exactly as the panel's CSS mask does.
+  if (cfg.graph === 'off') {
+    const L = logoMBitmap();
+    if (L) {
+      const out = Buffer.alloc(L.w * L.h * 4);
+      for (let i = 0; i < L.w * L.h; i++) {
+        const a = L.bmp[i * 4 + 3];
+        if (!a) continue;
+        out[i * 4 + 3] = a;                            // RGB stays 0; alpha is the mask
+      }
+      const put = (x, y, aa) => {
+        if (x < 0 || y < 0 || x >= L.w || y >= L.h) return;
+        out[(y * L.w + x) * 4 + 3] = aa;
+      };
+      // A template image is monochrome, so the pip cannot use colour to say
+      // whether the pad is connected. Encode it in the shape instead: filled
+      // when connected, hollow when armed but searching.
+      const st0 = link ? link.status() : {};
+      if (st0.armed) {
+        const cx = L.w - 3, cyp = 3;
+        for (let dx = -4; dx <= 4; dx++) for (let dy = -4; dy <= 4; dy++) {
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= 8) put(cx + dx, cyp + dy, 0);      // clear a gap around it
+          if (st0.connected ? d2 <= 4 : (d2 <= 4 && d2 >= 2)) put(cx + dx, cyp + dy, 255);
+        }
+      }
+      const im = nativeImage.createFromBuffer(encodePng(L.w, L.h, out), { scaleFactor: 2 });
+      im.setTemplateImage(true);                       // macOS picks black/white
+      return im;
+    }
+    // asset missing — fall through to the old sliver rather than showing nothing
+  }
+  const ids = cfg.metrics;
+  const graphs = cfg.graph !== 'off';
+  // 'levels' is a fixed square regardless of metric count — the columns get
+  // thinner instead of the icon getting wider. The history styles still grow.
+  const square = cfg.graph === 'levels';
+  // Text-only mode still needs a sliver of image, or the pip has nowhere to go.
+  const W = !graphs ? 8 : square ? SQ : ids.length * SEG + (ids.length - 1) * GAP;
+  const HH = square ? SQ : H;
+  const img = Buffer.alloc(W * HH * 4);          // transparent
   const px = (x, y, r, g, b, a) => {
-    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    if (x < 0 || y < 0 || x >= W || y >= HH) return;
     const i = (y * W + x) * 4;
     img[i] = r; img[i + 1] = g; img[i + 2] = b; img[i + 3] = a;
   };
-  // 8 bars, 3px wide + 1px gap, baseline y=29
-  const bars = trayHist.slice(-8);
-  while (bars.length < 8) bars.unshift(0);
-  bars.forEach((v, bi) => {
-    const h = Math.max(2, Math.round((v / 100) * 26));
-    const hot = v > 70;
-    for (let x = bi * 4; x < bi * 4 + 3; x++)
-      for (let y = 29 - h; y <= 29; y++)
-        px(x, y, ...(hot ? acc : [140, 150, 165]), 255);
+  const blend = (x, y, r, g, b, a) => {
+    if (x < 0 || y < 0 || x >= W || y >= HH) return;
+    const i = (y * W + x) * 4;
+    const sa = a / 255, da = img[i + 3] / 255;
+    const oa = sa + da * (1 - sa);
+    if (oa <= 0) return;
+    img[i]     = Math.round((r * sa + img[i]     * da * (1 - sa)) / oa);
+    img[i + 1] = Math.round((g * sa + img[i + 1] * da * (1 - sa)) / oa);
+    img[i + 2] = Math.round((b * sa + img[i + 2] * da * (1 - sa)) / oa);
+    img[i + 3] = Math.round(oa * 255);
+  };
+
+  if (square) {
+    // One column per metric, filled bottom-up. A dim track behind each shows
+    // the ceiling, so a short column reads as "low" rather than "no data".
+    //
+    // Columns lean 17° to match the italic MANTA wordmark. The lean is pivoted
+    // about the vertical centre so the group stays centred, and the edges are
+    // coverage-antialiased — at 16pt an integer-stepped slant reads as a
+    // rendering bug rather than as a deliberate angle.
+    const n = ids.length;
+    // A 17° shear already costs ~30% of the width, so the separation between
+    // columns is kept to a single pixel and the rest goes to the bars.
+    const gap = 1;
+    const top = 1, base = SQ - 2;
+    const cy = (top + base) / 2;
+    const lean = (base - top) * TILT;                    // total horizontal travel
+    const avail = SQ - Math.ceil(lean);
+    const colW = Math.max(1, Math.floor((avail - (n - 1) * gap) / n));
+    const used = n * colW + (n - 1) * gap;
+    const ox0 = (SQ - used) / 2;
+    ids.forEach((id, mi) => {
+      const M = TRAY_METRICS[id];
+      const col = M.color || acc;
+      const raw = trayHist[id] || [];
+      const last = raw.length ? raw[raw.length - 1] : 0;
+      const peak = M.scale ? Math.max(8, ...raw) : 100;
+      const pct = Math.max(0, Math.min(100, (last / peak) * 100));
+      const fillTop = base - (pct / 100) * (base - top);
+      const ox = ox0 + mi * (colW + gap);
+      for (let y = top; y <= base; y++) {
+        const dx = (cy - y) * TILT;
+        const xa = ox + dx, xb = xa + colW;
+        const filled = y >= fillTop;
+        const rgb = filled ? col : TRACK_RGB;
+        const alpha = filled ? (pct > 70 ? 255 : 205) : 70;
+        for (let x = Math.floor(xa); x < Math.ceil(xb); x++) {
+          const cov = Math.max(0, Math.min(x + 1, xb) - Math.max(x, xa));
+          if (cov > 0) px(x, y, ...rgb, Math.round(alpha * cov));
+        }
+      }
+      // quarter scale: a dark notch reads as a tick against the grey track and
+      // against a coloured fill alike, on both light and dark menu bars
+      if (cfg.ticks) for (const q of [25, 50, 75]) {
+        const y = Math.round(base - (q / 100) * (base - top));
+        const dx = (cy - y) * TILT;
+        const xa = ox + dx, xb = xa + colW;
+        for (let x = Math.floor(xa); x < Math.ceil(xb); x++) {
+          const cov = Math.max(0, Math.min(x + 1, xb) - Math.max(x, xa));
+          if (cov > 0) blend(x, y, 0, 0, 0, Math.round(105 * cov));
+        }
+      }
+    });
+  } else if (graphs) ids.forEach((id, mi) => {
+    const M = TRAY_METRICS[id];
+    const col = M.color || acc;
+    const ox = mi * (SEG + GAP);
+    const raw = trayHist[id] || [];
+    // Auto-range throughput against its own peak; everything else is a percent.
+    const peak = M.scale ? Math.max(8, ...raw) : 100;
+    const vals = raw.map(v => Math.max(0, Math.min(100, (v / peak) * 100)));
+    while (vals.length < 16) vals.unshift(0);
+
+    if (cfg.graph === 'line') {
+      // filled area: solid 1px cap, translucent body
+      const last = vals.slice(-16);
+      for (let x = 0; x < SEG; x++) {
+        const t = (x / (SEG - 1)) * (last.length - 1);
+        const i0 = Math.floor(t), i1 = Math.min(last.length - 1, i0 + 1);
+        const v = last[i0] + (last[i1] - last[i0]) * (t - i0);
+        const y = BASE - Math.round((v / 100) * (BASE - TOP));
+        for (let yy = y; yy <= BASE; yy++) px(ox + x, yy, ...col, yy === y ? 255 : 80);
+      }
+    } else {
+      const bars = vals.slice(-8);
+      bars.forEach((v, bi) => {
+        const h = Math.max(2, Math.round((v / 100) * (BASE - TOP)));
+        for (let x = ox + bi * 4; x < ox + bi * 4 + 3; x++)
+          for (let y = BASE - h; y <= BASE; y++)
+            px(x, y, ...col, v > 70 ? 255 : 175);
+      });
+    }
   });
-  // armed+connected pip, top-right
+
+  // armed+connected pip, top-right. Cleared to transparent first so it still
+  // reads when a full-height column runs behind it.
   const st = link ? link.status() : {};
   if (st.armed) {
     const [r, g, b] = st.connected ? acc : [255, 194, 77];
-    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++)
-      if (dx * dx + dy * dy <= 5) px(27 + dx, 4 + dy, r, g, b, 255);
+    const cx = W - 4, cyp = 3;
+    for (let dx = -4; dx <= 4; dx++) for (let dy = -4; dy <= 4; dy++) {
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= 10) px(cx + dx, cyp + dy, 0, 0, 0, 0);              // halo
+      if (d2 <= 5) px(cx + dx, cyp + dy, r, g, b, 255);
+    }
   }
-  return nativeImage.createFromBuffer(encodePng(W, H, img), { scaleFactor: 2 });
+  return nativeImage.createFromBuffer(encodePng(W, HH, img), { scaleFactor: 2 });
 }
 
 function fmtUptime(sec) {
@@ -79,10 +289,19 @@ function updateTray() {
   const st = link.status();
   // macOS menu bar renders live text beside the icon (brief §1 tray glyphs)
   if (process.platform === 'darwin') {
-    tray.setTitle(` ${f(s.cpu.load, '%')} ${f(s.cpu.temp, '°')}`, { fontType: 'monospacedDigit' });
+    const cfg = menubarCfg();
+    const title = cfg.text
+      ? ' ' + cfg.metrics.map(id => { try { return TRAY_METRICS[id].text(s); } catch (e) { return '—'; } }).join(' ')
+      : '';
+    tray.setTitle(title, { fontType: 'monospacedDigit' });
   }
+  const cfg2 = menubarCfg();
+  const legend = cfg2.metrics
+    .map(id => { try { return `${TRAY_METRICS[id].label} ${TRAY_METRICS[id].text(s)}`; } catch (e) { return ''; } })
+    .filter(Boolean).join(' · ');
   tray.setToolTip(
     `Manta Monitor — ${s.host.name}\n` +
+    `MENU BAR (left to right): ${legend}\n` +
     `CPU ${f(s.cpu.load, '%')} · ${f(s.cpu.temp, '°C')} · GPU ${f(s.gpu.load, '%')}` +
     (s.fps ? ` · FPS ${Math.round(s.fps.value)}` : '') + `\n` +
     `NET ↓ ${net.down ?? '—'} MB/s · MANTA ${st.armed ? (st.connected ? 'ON' : 'ON · NO DEVICE') : 'OFF'}`
@@ -203,11 +422,20 @@ async function tick() {
   // frame data rides alongside the sensor snapshot (separate collectors,
   // one merged state — data-collection.md §1); sim provider brings its own
   if (!SIM) {
-    latest.fps = fpsClient ? fpsClient.sample() : null;
+    // The Windows FPS service is authoritative where it exists; otherwise keep
+    // whatever the provider supplied (macOS fills this from the compositor).
+    const svcFps = fpsClient ? fpsClient.sample() : null;
+    if (svcFps) latest.fps = svcFps;
     latest.fpsSvc = fpsClient ? fpsClient.status().connected : false;
   }
-  trayHist.push(latest.cpu.load || 0);
-  if (trayHist.length > 8) trayHist.shift();
+  for (const [id, M] of Object.entries(TRAY_METRICS)) {
+    let v = null;
+    try { v = M.pct(latest); } catch (e) { v = null; }
+    const val = v === null || v === undefined || Number.isNaN(v) ? 0 : v;
+    const h = (trayHist[id] = trayHist[id] || Array(16).fill(val));
+    h.push(val);
+    if (h.length > 16) h.shift();
+  }
   link.update(latest);
   updateTray();
   if (panel && !panel.isDestroyed()) panel.webContents.send('sample', latest);
@@ -234,6 +462,7 @@ ipcMain.handle('set', (_e, key, value) => {
     case 'send': settings.set('send', value); link.setArmed(value); updateTray(); break;
     case 'mode': settings.set('mode', value); break;
     case 'theme': settings.set('theme', value); updateTray(); break;
+    case 'menubar': settings.set('menubar', value); updateTray(); break;
     case 'launchAtLogin':
       settings.set('launchAtLogin', value);
       app.setLoginItemSettings({ openAtLogin: value, args: [] });
@@ -269,6 +498,7 @@ ipcMain.on('panel:resize', (_e, h) => {
 // ── screenshot self-check (--screenshot) ────────────────────────────────────
 async function screenshotRun() {
   const outDir = process.env.MANTA_SHOT_DIR || app.getPath('temp');
+  try { fs.mkdirSync(outDir, { recursive: true }); } catch (e) { /* already there */ }
   await panel.webContents.executeJavaScript(`document.getElementById('m-compact').click()`);
   const shot = async name => {
     const img = await panel.webContents.capturePage();
@@ -276,12 +506,33 @@ async function screenshotRun() {
     fs.writeFileSync(f, img.toPNG());
     console.log('SHOT', f, 'size', panel.getSize().join('x'));
   };
+  // The menu-bar art is the one surface a window capture cannot reach, so the
+  // self-check writes it out directly, in both graph styles.
+  const cfg0 = settings.get('menubar');
+  for (const g of ['levels', 'bars', 'line', 'off']) {
+    settings.data.menubar = { ...cfg0, graph: g };     // in-memory only
+    const f = path.join(outDir, `manta-tray-${g}.png`);
+    fs.writeFileSync(f, drawTrayIcon().toPNG());
+    console.log('TRAY', f, cfg0.metrics.join('+'), g);
+  }
+  settings.data.menubar = cfg0;
   panel.setPosition(40, 40); panel.show();
   await new Promise(r => setTimeout(r, 3500));
   await shot('compact');
   await panel.webContents.executeJavaScript(`document.getElementById('m-full').click()`);
   await new Promise(r => setTimeout(r, 1200));
   await shot('full');
+  // The full view is taller than the work area, so a single capture misses
+  // everything below the fold. Scroll the body and take a second frame.
+  // let the resize settle first — resizing the window resets scrollTop, so
+  // scrolling before it lands silently captures the top of the panel again
+  await new Promise(r => setTimeout(r, 500));
+  await panel.webContents.executeJavaScript(
+    `(() => { const b = document.querySelector('.pbody'); if (b) b.scrollTop = b.scrollHeight; })()`);
+  await new Promise(r => setTimeout(r, 600));
+  await shot('full-bottom');
+  await panel.webContents.executeJavaScript(
+    `(() => { const b = document.querySelector('.pbody'); if (b) b.scrollTop = 0; })()`);
   await panel.webContents.executeJavaScript(`document.getElementById('m-settings').click()`);
   await new Promise(r => setTimeout(r, 800));
   await shot('settings');
