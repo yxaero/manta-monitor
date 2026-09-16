@@ -222,7 +222,7 @@ namespace MantaMonitor
                     return _settings.All();
                 };
                 _bridge.OnResize = h => _panel.SetContentHeight(h);
-                _bridge.OnDrag = () => _panel.BeginDrag();
+                _bridge.OnDrag = () => { Log.Info("drag requested by page"); _panel.BeginDrag(); };
 
                 _tray = new NotifyIcon
                 {
@@ -409,9 +409,19 @@ namespace MantaMonitor
             _latest = snap;
             _reading = ReadTray(snap, cpuLoad);
             PushTrayHistory(_reading);
-            RefreshTrayIcon();
-            _tray.Text = TrayTooltip();
+            if (_panel == null || !_panel.IsMoving)
+            {
+                RefreshTrayIcon();
+                _tray.Text = TrayTooltip();
+            }
             if (_link != null && _hw != null) _link.Update(_hw.LastTelemetry);
+
+            // Mid-drag, stop pushing work into the modal move loop. The pad keeps
+            // receiving telemetry above; only the two expensive cosmetic updates
+            // - redrawing the tray icon and re-rendering the page - are skipped,
+            // and they resume on the next tick once the drag ends.
+            if (_panel != null && _panel.IsMoving) return;
+
             _bridge.Emit("sample", snap);
             // Now measures the UI-thread half only; the poll itself is off-thread
             // and is allowed to be slow.

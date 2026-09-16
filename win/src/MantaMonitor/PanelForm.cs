@@ -294,9 +294,17 @@ namespace MantaMonitor
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
-        private const int WM_NCLBUTTONDOWN = 0x00A1;
-        private const int WM_EXITSIZEMOVE  = 0x0232;
-        private const int HTCAPTION        = 0x0002;
+        private const int WM_NCLBUTTONDOWN  = 0x00A1;
+        private const int WM_ENTERSIZEMOVE   = 0x0231;
+        private const int WM_EXITSIZEMOVE    = 0x0232;
+        private const int HTCAPTION          = 0x0002;
+
+        /// <summary>
+        /// True for the duration of a drag. The sampler uses it to stop doing
+        /// per-second work while the window is being moved - a redrawn tray icon
+        /// and a DOM update land in the middle of the modal move loop otherwise.
+        /// </summary>
+        public bool IsMoving { get; private set; }
 
         /// <summary>
         /// Hand the drag to Windows.
@@ -334,11 +342,28 @@ namespace MantaMonitor
             return Math.Abs(Location.X - d.X) + Math.Abs(Location.Y - d.Y) > 4;
         }
 
+        /// <summary>
+        /// Keep the window somewhere it can be grabbed again.
+        ///
+        /// It has no title bar, so its own header is the only drag handle. Let
+        /// that go off the top of the screen and there is no way to get the
+        /// panel back - a real drag test left it at y = -1.
+        /// </summary>
+        private void ClampToScreen()
+        {
+            var wa = Screen.FromHandle(Handle).WorkingArea;
+            int x = Location.X, y = Location.Y;
+            x = Width  <= wa.Width  ? Math.Max(wa.Left, Math.Min(x, wa.Right  - Width))  : wa.Left;
+            y = Height <= wa.Height ? Math.Max(wa.Top,  Math.Min(y, wa.Bottom - Height)) : wa.Top;
+            if (x != Location.X || y != Location.Y) Location = new Point(x, y);
+        }
+
         /// <summary>Reopen pinned, at the spot the user left it.</summary>
         public void RestorePinned(Point at)
         {
             IsPinned = true;
             Location = at;
+            ClampToScreen();        // the saved spot may predate a display change
             ApplyRegion();
             PostPlacement();
         }
@@ -355,14 +380,19 @@ namespace MantaMonitor
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
+
+            if (m.Msg == WM_ENTERSIZEMOVE) { IsMoving = true; return; }
+
             // Fires once when the drag finishes, unlike OnMove which fires all
             // the way through it.
             if (m.Msg != WM_EXITSIZEMOVE) return;
+            IsMoving = false;
 
             bool moved = MovedFar();
             _dragFrom = null;
             if (!moved) return;         // a click on the header, not a drag
 
+            ClampToScreen();
             if (!IsPinned)
             {
                 IsPinned = true;

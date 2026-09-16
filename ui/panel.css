@@ -26,20 +26,20 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 /* -webkit-app-region has no effect in WebView2; the drag is done by the host
    (PanelForm.BeginDrag) off a mousedown the page reports. The cursor is the
    only hint the user gets, so it matters. */
-.head{display:flex;align-items:center;gap:10px;padding:11px 14px 10px;border-bottom:1px solid var(--border);flex-shrink:0;cursor:grab}
+.head{position:relative;display:flex;align-items:center;gap:10px;padding:11px 14px 10px;border-bottom:1px solid var(--border);flex-shrink:0;cursor:grab}
 .head:active{cursor:grabbing}
 .head button,.head .seg{cursor:pointer}
-.unpin{background:0;border:0;color:var(--faint);font-size:15px;line-height:1;padding:2px 4px;border-radius:4px;flex-shrink:0}
+.unpin{appearance:none;width:22px;height:24px;margin-left:6px;display:grid;place-items:center;background:transparent;border:1px solid var(--border);border-radius:3px;color:var(--faint);font-size:13px;line-height:1;padding:0;flex-shrink:0}
 .unpin:hover{color:var(--text);background:var(--raised)}
 /* Sits above the header so it reads before the numbers it explains. */
 .banner{display:flex;align-items:center;gap:8px;padding:6px 12px;background:rgba(255,194,77,.12);border-bottom:1px solid var(--border);flex-shrink:0}
 .banner span{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.7px;color:#ffc24d;flex:1;min-width:0}
 .banner button{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.8px;color:var(--bg);background:#ffc24d;border:0;border-radius:3px;padding:3px 7px;cursor:pointer;flex-shrink:0}
 .banner button:hover{filter:brightness(1.1)}
-.head h1{margin:0;font-family:var(--fd);font-size:16px;font-weight:700;letter-spacing:.6px;line-height:1;display:flex;align-items:center;color:var(--text)}
+.head h1{margin:0;font-family:var(--fd);font-size:16px;font-weight:700;letter-spacing:.6px;line-height:1;display:flex;align-items:center;color:var(--text);overflow:hidden;white-space:nowrap}
 /* the mark: white PNG, tinted through a mask so it follows the base's foreground */
 .logo{display:inline-block;width:78px;height:12px;background:currentColor;-webkit-mask:url('assets/manta-logo.png') center/contain no-repeat;mask:url('assets/manta-logo.png') center/contain no-repeat;margin-right:7px;flex-shrink:0}
-.head>div:first-child{min-width:0}
+.head>div:first-child{min-width:0;flex:1 1 auto;overflow:hidden}
 .head .host{font-family:var(--fm);font-size:8px;letter-spacing:.3px;color:var(--faint);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:216px}
 .seg{display:flex;margin-left:auto;border:1px solid var(--border);border-radius:3px;overflow:hidden}
 .seg button{appearance:none;border:0;background:transparent;color:var(--faint);font-family:var(--fm);font-size:8.5px;font-weight:700;letter-spacing:.9px;padding:5px 9px;cursor:pointer}

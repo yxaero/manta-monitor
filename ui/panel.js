@@ -647,6 +647,10 @@ function renderPinned() {
   if (b) b.hidden = !pinned;
   const n = el('notch');
   if (n) n.hidden = pinned;
+  // Reserves the header room the close control sits in, so the gear does not
+  // get pushed off the edge.
+  el('drop').classList.toggle('pinned', pinned);
+  reportHeight();
 }
 const unpinBtn = el('m-unpin');
 if (unpinBtn) unpinBtn.onclick = () => window.monitor.set('pinned', false);
