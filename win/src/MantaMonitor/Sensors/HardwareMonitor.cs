@@ -332,7 +332,20 @@ namespace MantaMonitor.Sensors
                     // not "CPU Package", and plain "Package" for power.
                     temp = R1(ValNz(cpu, SensorType.Temperature, "Core (Tctl/Tdie)", "CPU Package", "Core Average")),
                     power = R1(ValNz(cpu, SensorType.Power, "Package")),
-                    clock = R2(ValNz(cpu, SensorType.Clock, "Cores (Average Effective)", "Cores (Average)", "Core #1") / 1000.0),
+                    // "Cores (Average)" FIRST, not "Cores (Average Effective)".
+                    //
+                    // They are different quantities. Average is the requested
+                    // clock - what Task Manager and CPU-Z report, and what
+                    // anyone means by "my CPU runs at 5 GHz". Effective weights
+                    // it by how long the cores were actually awake, so a 7950X3D
+                    // idling with cores parked reads about 0.7 GHz while boosting
+                    // to 5. Effective was first because it is non-zero without
+                    // ring 0 and made the row look populated, which is the wrong
+                    // trade: a plausible wrong number is worse than a dash.
+                    //
+                    // ValNz skips zeros, so unelevated this still falls through
+                    // to effective and then to Core #1 exactly as before.
+                    clock = R2(ValNz(cpu, SensorType.Clock, "Cores (Average)", "Cores (Average Effective)", "Core #1") / 1000.0),
                 },
                 gpu = new
                 {
