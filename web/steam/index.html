@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Manta Monitor — Downloads</title>
+<meta name="description" content="Manta Monitor streams your PC's telemetry to a Genki Manta controller. Downloads and setup for Windows, macOS and Steam Deck.">
+<!-- Fonts are served from this site, never from fonts.googleapis.com: that host
+     is unreliable from mainland China and would leave the page in a fallback
+     face for exactly the visitors this domain serves. -->
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="icon" href="manta-logo.png">
+<style>
+  :root{
+    --bg:#021D48; --panel:#04244F; --raised:#0A2E5E;
+    --border:#12356B; --borderHi:#1B4A8C;
+    --text:#E8EFF7; --dim:#9FB6D4; --faint:#6E90BD;
+    --acc:#C8F135; --onAcc:#04244F; --warn:#FFC24D; --ok:#5ADC82;
+    --fd:'Rajdhani',system-ui,sans-serif;
+    --fb:'Barlow',system-ui,sans-serif;
+    --fm:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:var(--fb);
+       -webkit-font-smoothing:antialiased;line-height:1.55}
+  .wrap{max-width:960px;margin:0 auto;padding:0 20px}
+  a{color:var(--acc)}
+
+  /* ── header ── */
+  header{border-bottom:1px solid var(--border);padding:34px 0 28px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .brand img{width:52px;height:52px;border-radius:12px;display:block}
+  h1{font-family:var(--fd);font-size:30px;font-weight:700;letter-spacing:.6px;margin:0;line-height:1}
+  .tag{font-family:var(--fm);font-size:10px;letter-spacing:1.4px;color:var(--faint);
+       text-transform:uppercase;margin-top:6px}
+  .lede{margin:22px 0 0;max-width:62ch;color:var(--dim);font-size:16px}
+
+  /* ── sections ── */
+  section{padding:38px 0;border-bottom:1px solid var(--border)}
+  h2{font-family:var(--fd);font-size:21px;font-weight:700;letter-spacing:.5px;margin:0 0 4px}
+  .sub{font-family:var(--fm);font-size:9.5px;letter-spacing:1.2px;color:var(--faint);
+       text-transform:uppercase;margin:0 0 20px}
+
+  /* ── download cards ── */
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px}
+  .card h3{font-family:var(--fd);font-size:17px;margin:0 0 2px;font-weight:600}
+  .card .meta{font-family:var(--fm);font-size:9px;letter-spacing:.8px;color:var(--faint);
+              text-transform:uppercase;margin-bottom:12px}
+  .card p{font-size:14px;color:var(--dim);margin:0 0 14px}
+  .btn{display:inline-block;background:var(--acc);color:var(--onAcc);text-decoration:none;
+       font-family:var(--fm);font-size:11px;font-weight:700;letter-spacing:.8px;
+       padding:9px 14px;border-radius:5px;border:0;cursor:pointer}
+  .btn:hover{filter:brightness(1.08)}
+  .btn.ghost{background:transparent;color:var(--text);border:1px solid var(--borderHi)}
+  .btn.ghost:hover{background:var(--raised);filter:none}
+  .btnrow{display:flex;flex-wrap:wrap;gap:8px}
+  .size{font-family:var(--fm);font-size:9.5px;color:var(--faint);margin-top:10px}
+
+  /* ── copy blocks ── */
+  .step{margin:0 0 22px}
+  .step .n{font-family:var(--fm);font-size:9.5px;letter-spacing:1.1px;color:var(--acc);
+           text-transform:uppercase;margin-bottom:5px}
+  .step h4{font-family:var(--fd);font-size:16px;font-weight:600;margin:0 0 6px}
+  .step p{font-size:14px;color:var(--dim);margin:0 0 10px;max-width:64ch}
+  .copy{position:relative;background:#01152F;border:1px solid var(--border);border-radius:8px;
+        padding:12px 92px 12px 14px;overflow-x:auto}
+  .copy code{font-family:var(--fm);font-size:12.5px;color:var(--text);white-space:pre;display:block}
+  .copy button{position:absolute;top:8px;right:8px;background:var(--raised);color:var(--dim);
+               border:1px solid var(--borderHi);border-radius:4px;font-family:var(--fm);
+               font-size:9.5px;font-weight:700;letter-spacing:.8px;padding:6px 10px;cursor:pointer}
+  .copy button:hover{color:var(--text)}
+  .copy button.done{background:var(--acc);color:var(--onAcc);border-color:var(--acc)}
+
+  /* ── callouts ── */
+  .note{border-left:3px solid var(--warn);background:rgba(255,194,77,.09);
+        padding:14px 16px;border-radius:0 8px 8px 0;margin:18px 0}
+  .note b{color:var(--warn)}
+  .note p{margin:0;font-size:14px;color:var(--dim)}
+  .note p + p{margin-top:8px}
+
+  /* ── table ── */
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{font-family:var(--fm);font-size:9px;letter-spacing:1px;color:var(--faint);text-transform:uppercase}
+  td.h{font-family:var(--fm);font-size:10.5px;color:var(--faint);word-break:break-all}
+  .scroll{overflow-x:auto}
+
+  footer{padding:30px 0 50px;color:var(--faint);font-size:13px}
+  footer a{color:var(--dim)}
+
+  @media (max-width:560px){
+    h1{font-size:24px}
+    .copy{padding:12px 14px 46px}
+    .copy button{top:auto;bottom:8px;right:8px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="brand">
+      <img src="manta-logo.png" alt="">
+      <div>
+        <h1>MANTA MONITOR</h1>
+        <div class="tag">Telemetry for the Genki Manta</div>
+      </div>
+    </div>
+    <p class="lede">
+      Shows what your machine is doing — CPU and GPU load, temperatures, power,
+      clocks, memory, storage and network — and streams it to a Genki Manta
+      controller over USB. Free, and there is nothing to sign up for.
+    </p>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <h2>Download</h2>
+    <p class="sub">Pick your machine</p>
+    <div class="cards">
+
+      <div class="card">
+        <h3>Windows</h3>
+        <div class="meta">Windows 10 (1903+) / 11 · 64-bit</div>
+        <p>Unzip and run. No installer, no administrator rights to start it.
+           Everything it writes stays in one folder beside the program.</p>
+        <div class="btnrow">
+          <a class="btn" href="manta-monitor-windows.zip">Download · 1.9 MB</a>
+          <a class="btn ghost" href="manual-windows.pdf">Manual</a>
+        </div>
+        <div class="size">Prefer loose files? <a href="manta-monitor-windows-folder.zip">Folder version</a></div>
+      </div>
+
+      <div class="card">
+        <h3>macOS</h3>
+        <div class="meta">macOS 12 or later</div>
+        <p>Drag to Applications. Lives in the menu bar — no Dock icon, no window
+           until you click it.</p>
+        <div class="btnrow">
+          <a class="btn" href="manta-monitor-macos-universal.dmg">Universal · 148 MB</a>
+          <a class="btn ghost" href="manta-monitor-macos-arm64.dmg">Apple Silicon · 78 MB</a>
+        </div>
+        <div class="btnrow" style="margin-top:8px">
+          <a class="btn ghost" href="manual-macos.pdf">Manual</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Steam Deck</h3>
+        <div class="meta">SteamOS · Decky Loader plugin</div>
+        <p>Installs through Decky Loader. You can paste the download address
+           straight into Decky — see below.</p>
+        <div class="btnrow">
+          <a class="btn" href="manta-link.zip">Download · 11 KB</a>
+          <a class="btn ghost" href="manual-steam-deck.pdf">Manual</a>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Steam Deck setup</h2>
+    <p class="sub">About ten minutes, most of it Decky's own installer</p>
+
+    <div class="note">
+      <p><b>Do this in Desktop Mode.</b> Steam button → Power → Switch to Desktop,
+         then open <b>Konsole</b>. Paste into Konsole with <b>Ctrl+Shift+V</b>,
+         not Ctrl+V.</p>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 1 — only if you have never set one</div>
+      <h4>Give the deck user a password</h4>
+      <p>Decky's installer needs <code>sudo</code>, which needs a password. You
+         type it twice and nothing appears as you type — that is normal.</p>
+      <div class="copy">
+        <code>passwd</code>
+        <button type="button" data-copy="passwd">Copy</button>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 2</div>
+      <h4>Install Decky Loader</h4>
+      <p>Skip if you already have it — press <b>···</b> in Gaming Mode and look
+         for the plug icon. Otherwise paste this, and give it the password from
+         step 1.</p>
+      <div class="copy">
+        <code>curl -L https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_release.sh | sh</code>
+        <button type="button" data-copy="curl -L https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_release.sh | sh">Copy</button>
+      </div>
+      <p style="margin-top:10px">When it finishes, double-click <b>Return to Gaming
+         Mode</b> on the desktop.</p>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 3 — in Gaming Mode</div>
+      <h4>Turn on Developer mode</h4>
+      <p>Press <b>···</b> (Quick Access) → scroll to the <b>plug icon</b> →
+         <b>gear</b> → <b>Settings</b> → <b>General</b> → turn on
+         <b>Developer mode</b>. A <b>Developer</b> tab appears in Decky's menu.</p>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 4</div>
+      <h4>Install the plugin from this address</h4>
+      <p>In Decky's <b>Developer</b> tab choose <b>Install Plugin from URL</b> and
+         paste the address below. You may have to switch on <b>Allow installation
+         from arbitrary URLs</b> first, in that same tab — it resets each session.</p>
+      <div class="copy">
+        <code>https://www.gridconfigurator.cn/steam/manta-link.zip</code>
+        <button type="button" data-copy="https://www.gridconfigurator.cn/steam/manta-link.zip">Copy</button>
+      </div>
+      <p style="margin-top:10px">No network on the Deck? Download the zip on
+         another machine, copy it over by USB stick or SD card, and use
+         <b>Install Plugin from ZIP</b> instead.</p>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 5</div>
+      <h4>Use it</h4>
+      <p>Plug the Manta in by <b>USB-C in wired / native mode</b> — the 2.4 GHz
+         dongle and Bluetooth do not carry this data. Then press <b>···</b> →
+         Decky → <b>Manta Link</b> and turn on <b>Send to Manta</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>First run</h2>
+    <p class="sub">What your computer will say, and why</p>
+
+    <div class="note">
+      <p><b>Windows: “Windows protected your PC”.</b> These builds are not
+         code-signed yet, so SmartScreen stops them the first time. Click
+         <b>More info</b>, then <b>Run anyway</b>. You only do it once.</p>
+      <p>If you would rather check the file first, every download's SHA-256 is
+         published below.</p>
+    </div>
+
+    <div class="note">
+      <p><b>macOS: “Apple could not verify…”.</b> Same reason — not yet notarized.
+         Open <b>Applications</b> in Finder, <b>right-click</b> Manta Monitor →
+         <b>Open</b> → <b>Open</b>. If macOS gives you no Open option, go to
+         <b>System Settings → Privacy &amp; Security</b>, scroll down, and click
+         <b>Open Anyway</b>.</p>
+    </div>
+
+    <div class="note">
+      <p><b>Windows: some readings show “—” until you allow it.</b> CPU
+         temperature, package power, core clocks and drive health come from
+         places Windows does not open to ordinary programs. The panel shows an
+         amber bar with an <b>ENABLE</b> button; one click and they appear.
+         Everything else works without it.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Checksums</h2>
+    <p class="sub">SHA-256 · verify a download if you want to</p>
+    <div class="scroll">
+      <table>
+        <tr><th>File</th><th>SHA-256</th></tr>
+        <tr><td>manta-monitor-windows.zip</td><td class="h">54f5de298ce9dbb581b75e5713e35d18494038039dfdbe44b93980666aa4612f</td></tr>
+        <tr><td>manta-monitor-windows-folder.zip</td><td class="h">da6c0da93f6af8863cdb74b4e5e4ce955f1a3b879d718ce3209e90f0e3233485</td></tr>
+        <tr><td>manta-monitor-macos-universal.dmg</td><td class="h">939e8b17c0331b7bce447670f266b5db87e91071a79df006f1535da4ac096bff</td></tr>
+        <tr><td>manta-monitor-macos-arm64.dmg</td><td class="h">5f0bfa17e48923d9aa0b7d2a375393bd7647c7e8ddb6f0c8b437c0a29866f38f</td></tr>
+        <tr><td>manta-link.zip</td><td class="h">300ecb0dd5b49cbff31b369a3712c6103b9e603564e3ca2895a73a09f2c883ab</td></tr>
+      </table>
+    </div>
+    <div class="step" style="margin-top:18px">
+      <p style="margin:0 0 8px">Check one on Windows:</p>
+      <div class="copy">
+        <code>certutil -hashfile "manta-monitor-windows.zip" SHA256</code>
+        <button type="button" data-copy='certutil -hashfile "manta-monitor-windows.zip" SHA256'>Copy</button>
+      </div>
+      <p style="margin:10px 0 8px">…or on macOS and Steam Deck:</p>
+      <div class="copy">
+        <code>shasum -a 256 manta-monitor-macos-universal.dmg</code>
+        <button type="button" data-copy="shasum -a 256 manta-monitor-macos-universal.dmg">Copy</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>Manta Monitor 0.1.0 · MIT licensed ·
+       <a href="open-source-dependencies.pdf">Open source dependencies</a></p>
+    <p>Reads local hardware and writes to a USB device. It makes no network
+       requests of any kind.</p>
+  </div>
+</footer>
+
+<script>
+// Copy buttons. navigator.clipboard needs a secure context, so fall back to the
+// old selection trick when the page is opened over plain http - which is
+// exactly what happens when someone tests this on a LAN address.
+document.querySelectorAll('.copy button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var text = b.getAttribute('data-copy');
+    var done = function () {
+      var was = b.textContent;
+      b.textContent = 'Copied';
+      b.classList.add('done');
+      setTimeout(function () { b.textContent = was; b.classList.remove('done'); }, 1400);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { /* user can select it */ }
+      document.body.removeChild(ta);
+    }
+  });
+});
+</script>
+</body>
+</html>
