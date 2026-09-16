@@ -26,9 +26,8 @@ $map = @(
   @{ from = 'Windows/Manta Monitor 0.1.0 (single file).zip';          to = 'manta-monitor-windows.zip' }
   @{ from = 'Windows/Manta Monitor 0.1.0 (portable, x64).zip';        to = 'manta-monitor-windows-folder.zip' }
   @{ from = 'Windows/Install and Use - Windows.pdf';                  to = 'manual-windows.pdf' }
-  @{ from = 'macOS/Manta Monitor-0.1.0-universal.dmg';                to = 'manta-monitor-macos-universal.dmg' }
-  @{ from = 'macOS/Manta Monitor-0.1.0-arm64.dmg';                    to = 'manta-monitor-macos-arm64.dmg' }
-  @{ from = 'macOS/Install and Use - macOS.pdf';                      to = 'manual-macos.pdf' }
+  @{ from = 'macOS - Native Preview/Manta Monitor (native, universal).zip'; to = 'manta-monitor-macos.zip' }
+  @{ from = 'macOS - Native Preview/Install and Use - macOS.pdf';          to = 'manual-macos.pdf' }
   @{ from = 'Steam Deck/manta-link.zip';                              to = 'manta-link.zip' }
   @{ from = 'Steam Deck/Install and Use - Steam Deck.pdf';            to = 'manual-steam-deck.pdf' }
   @{ from = 'Open Source Dependencies.pdf';                           to = 'open-source-dependencies.pdf' }
@@ -45,8 +44,7 @@ foreach ($m in $map) {
 Write-Host ""
 Write-Host "=== SHA-256 of the staged downloads (must match the page) ==="
 foreach ($n in @('manta-monitor-windows.zip','manta-monitor-windows-folder.zip',
-                 'manta-monitor-macos-universal.dmg','manta-monitor-macos-arm64.dmg',
-                 'manta-link.zip')) {
+                 'manta-monitor-macos.zip','manta-link.zip')) {
   $h = (Get-FileHash (Join-Path $out $n) -Algorithm SHA256).Hash.ToLower()
   $inPage = (Get-Content (Join-Path $out 'index.html') -Raw) -match [regex]::Escape($h)
   "{0,-36} {1}  {2}" -f $n, $h, $(if ($inPage) { 'in page' } else { 'NOT IN PAGE' })

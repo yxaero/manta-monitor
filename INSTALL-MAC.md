@@ -9,32 +9,21 @@ Requires **macOS 12 or later**.
 
 ---
 
-## Step 1 — Pick the right download
+## Step 1 — Install
 
-There are two disk images. They are the same application; they differ only in
-which processors they carry code for.
+1. Unzip **Manta Monitor (native, universal).zip**
+2. Drag **Manta Monitor** into your **Applications** folder
 
-| File | Size | Use it if |
-|---|---|---|
-| `Manta Monitor-0.1.0-arm64.dmg` | 78 MB | Your Mac has **Apple Silicon** (M1 / M2 / M3 / M4) |
-| `Manta Monitor-0.1.0-universal.dmg` | 148 MB | You have an **Intel** Mac, or you want one file that runs on any Mac |
+That is the whole download: 673 KB, and 1.4 MB once installed. There is
+nothing to choose between — the one file runs on both Apple Silicon and Intel,
+so you do not need to know which Mac you have.
 
-Not sure? Apple menu → **About This Mac**. If the **Chip** line says Apple M-something,
-take the arm64 one. If it says **Processor … Intel**, take the universal one.
-
-The universal image is larger because it contains a complete second copy of the
-application for the other processor family. On an Apple Silicon Mac the arm64
-image is identical in behaviour and half the download.
-
-## Step 2 — Install
-
-1. Open the `.dmg` you downloaded
-2. Drag **Manta Monitor** onto the **Applications** folder
-3. Eject the disk image
+> It is that small because it is a native Mac app. An earlier build wrapped the
+> same panel in a copy of Chromium, which is what made it 148 MB.
 
 ---
 
-## Step 3 — First launch
+## Step 2 — First launch
 
 This build is **not yet signed by Apple**, so macOS will refuse it the first
 time with a message like *"Apple could not verify Manta Monitor is free of
@@ -58,7 +47,7 @@ You only do this once. Afterwards it launches normally.
 
 ---
 
-## Step 4 — Find it
+## Step 3 — Find it
 
 Manta Monitor has **no Dock icon and no window** — it is a menu bar app. Look
 at the **top-right of your screen**, near the clock, for a small square icon
@@ -127,7 +116,8 @@ not fit — try quitting another menu bar app. Otherwise check Manta Monitor is
 actually running in Activity Monitor.
 
 **All temperatures and power show —.** The sensor helper did not start.
-Reinstalling from the DMG usually fixes it; the helper ships inside the app.
+Re-unzipping and replacing the app usually fixes it; the helper ships inside
+the app bundle.
 
 **SEND TO MANTA is on but the pad shows its own screen.** The pad is most
 likely not in wired / native mode. Also try a different USB-C cable — charge-only
