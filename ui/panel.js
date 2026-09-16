@@ -655,6 +655,16 @@ function renderPinned() {
 const unpinBtn = el('m-unpin');
 if (unpinBtn) unpinBtn.onclick = () => window.monitor.set('pinned', false);
 
+function applyPlacement(p) {
+  if (!p) return;
+  pinned = !!p.pinned;
+  renderPinned();
+  el('drop').classList.toggle('flip', p.notch === 'bottom');
+  const notch = el('notch');
+  const x = Math.max(18, Math.min(392 - 22, (p.notchX || 300) - 12 - 5));
+  notch.style.right = 'auto'; notch.style.left = x + 'px';
+}
+
 // ── window sizing / placement ────────────────────────────────────────────────
 let lastH = 0;
 function reportHeight() {
@@ -677,6 +687,9 @@ function reportHeight() {
   applyTheme(false);
   document.querySelectorAll('#poll button').forEach(b =>
     b.setAttribute('aria-pressed', String(+b.dataset.ms === init.settings.pollMs)));
+  // Placement arrives with init as well as by event: on startup the host has
+  // already decided where the panel sits before this handler exists.
+  if (init.placement) applyPlacement(init.placement);
   localizeMenubar();
   // The fallback has to match the hosts' own defaults (src/settings.js and
   // win Settings.cs), or a first run with no saved block lights the wrong
@@ -693,12 +706,5 @@ function reportHeight() {
   window.monitor.onLink(st => { linkSt = st; renderLink(); });
   window.monitor.onSensorAccess(st => { sensorAccess = st; renderSensorAccess(); });
   // notch side + position follow where the panel opens relative to the tray
-  window.monitor.onPlacement(p => {
-    pinned = !!p.pinned;
-    renderPinned();
-    el('drop').classList.toggle('flip', p.notch === 'bottom');
-    const notch = el('notch');
-    const x = Math.max(18, Math.min(392 - 22, (p.notchX || 300) - 12 - 5));
-    notch.style.right = 'auto'; notch.style.left = x + 'px';
-  });
+  window.monitor.onPlacement(applyPlacement);
 })();

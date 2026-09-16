@@ -402,6 +402,22 @@ namespace MantaMonitor
             Pinned?.Invoke();           // save wherever it landed
         }
 
+        /// <summary>
+        /// Current placement, for BuildInit.
+        ///
+        /// Posting it is not enough on startup: InitAsync returns as soon as
+        /// Navigate is called, so a restored pinned panel posted its placement
+        /// into a document that did not exist yet, and the page came up showing
+        /// a notch and no close button despite being pinned. Handing it over
+        /// with init instead removes the race entirely.
+        /// </summary>
+        public object Placement() => new
+        {
+            notch = IsPinned ? "none" : (_notchTop ? "top" : "bottom"),
+            notchX = (int)Math.Round(_notchX / CssScale),
+            pinned = IsPinned,
+        };
+
         private void PostPlacement() =>
             Post("{\"event\":\"placement\",\"payload\":{\"notch\":\"" +
                  (IsPinned ? "none" : (_notchTop ? "top" : "bottom")) +

@@ -631,6 +631,7 @@ namespace MantaMonitor
             platform = "win32",
             link = _link != null ? _link.Status() : (object)new { armed = false, connected = false, count = 0, hid = true },
             launchAtLogin = Shell.GetLaunchAtLogin(),
+            placement = _panel != null ? _panel.Placement() : null,
             latest = _latest ?? (_hw != null ? _hw.Snapshot() : MockSensors.Next()),
         };
 

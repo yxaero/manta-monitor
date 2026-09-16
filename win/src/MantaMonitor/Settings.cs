@@ -53,6 +53,9 @@ namespace MantaMonitor
             // Tray appearance. Mirrors the menubar block in src/settings.js so a
             // settings.json is portable between the Electron and .NET hosts.
             // metrics is an ordered subset of TrayIcon.MetricOrder.
+            // Where a dragged panel was left. Present so the nested merge above
+            // has something to merge into.
+            { "panel", new Dictionary<string, object> { { "pinned", false } } },
             { "menubar", new Dictionary<string, object>
                 {
                     { "metrics", new object[] { "cpu" } },  // cpu|ram|gpu|temp|net|disk|bat
@@ -80,11 +83,20 @@ namespace MantaMonitor
                 if (parsed == null) throw new InvalidDataException("not a JSON object");
                 foreach (var kv in parsed)
                 {
-                    // One level deep, so a partial theme or menubar object does
-                    // not wipe the rest.
+                    // One level deep, so a partial theme, menubar or panel
+                    // object does not wipe the rest.
+                    //
+                    // TryGetValue, not the indexer. A nested key with no entry
+                    // in Defaults threw KeyNotFoundException here, the catch
+                    // below treated that as a corrupt file, and EVERY setting
+                    // reverted - which is precisely the failure this class was
+                    // written to avoid. "panel" was exactly that case: written
+                    // the first time the user dragged the panel, and fatal to
+                    // their configuration on the very next launch.
                     if (Array.IndexOf(Nested, kv.Key) >= 0 &&
                         kv.Value is Dictionary<string, object> incoming &&
-                        _d[kv.Key] is Dictionary<string, object> cur)
+                        _d.TryGetValue(kv.Key, out var existing) &&
+                        existing is Dictionary<string, object> cur)
                     {
                         foreach (var tk in incoming) cur[tk.Key] = tk.Value;
                     }
@@ -107,6 +119,17 @@ namespace MantaMonitor
         public T Get<T>(string key, T fallback = default(T))
         {
             if (!_d.TryGetValue(key, out var v) || v == null) return fallback;
+
+            // Hand back a value that is already the right type untouched.
+            //
+            // Convert.ChangeType only handles IConvertible, and the nested
+            // blocks deserialise to Dictionary<string, object>, which is not.
+            // So Get<object>("menubar") threw, was swallowed by the catch, and
+            // returned null - meaning TrayIcon.Config.From never saw a single
+            // saved value and the tray silently ran on defaults no matter what
+            // was chosen in Settings. Same for the panel's saved position.
+            if (v is T typed) return typed;
+
             try { return (T)Convert.ChangeType(v, typeof(T), System.Globalization.CultureInfo.InvariantCulture); }
             catch { return fallback; }
         }

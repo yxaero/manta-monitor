@@ -167,11 +167,17 @@ code{font-family:var(--fm);font-size:.94em}
   <div class="plat">
     <div class="platHead">
       <div class="platName">Windows — native host <i>C# / .NET 4.8, in-box runtime</i></div>
-      <div class="platMeta">≈4 MB · 3 libraries</div>
+      <div class="platMeta">4.2 MB unpacked · 1.8–1.9 MB zipped · 3 direct libraries</div>
     </div>
     <div class="bar">
-      <div class="bOurs" style="width:34%">2,181 LINES OURS</div>
-      <div class="bDep" style="width:66%">LIBREHARDWAREMONITORLIB · HIDSHARP · WEBVIEW2</div>
+      <div class="bOurs" style="width:40%">3,600 LINES OURS</div>
+      <div class="bDep" style="width:60%">LIBREHARDWAREMONITORLIB · HIDSHARP · WEBVIEW2</div>
+    </div>
+    <div class="note" style="margin-top:2mm">
+      Ships in two layouts from one binary. <b>Folder</b> keeps the 16 assemblies
+      beside the exe in <code>app\</code>; <b>single file</b> embeds them as
+      resources inside the exe. Both redistribute exactly the same components —
+      see <i>Licence text delivery</i> below.
     </div>
   </div>
 
@@ -189,11 +195,17 @@ code{font-family:var(--fm);font-size:.94em}
   <div class="plat" style="margin-bottom:6mm">
     <div class="platHead">
       <div class="platName">Shared web UI <i>one panel, all three hosts</i></div>
-      <div class="platMeta">916 lines · 3 webfonts</div>
+      <div class="platMeta">1,010 lines · 3 webfont families, 9 faces</div>
     </div>
     <div class="bar">
-      <div class="bOurs" style="width:88%">916 LINES OURS — HTML, CSS, VANILLA JS, NO FRAMEWORK</div>
+      <div class="bOurs" style="width:88%">1,010 LINES OURS — HTML, CSS, VANILLA JS, NO FRAMEWORK</div>
       <div class="bDep" style="width:12%;background:var(--ofl)">FONTS</div>
+    </div>
+    <div class="note" style="margin-top:2mm">
+      All three families are redistributed under the SIL OFL and are covered
+      below. Only two are currently drawn on: Barlow is declared as the body
+      font and then overridden by every element, so it ships without rendering.
+      Its obligations are met either way.
     </div>
   </div>
 
@@ -276,6 +288,37 @@ code{font-family:var(--fm);font-size:.94em}
       <td class="c"><b>hidapi</b><br><span class="dim">vendored in node-hid</span></td>
       <td><span class="pill" style="background:var(--bsd)">BSD-3</span></td>
       <td>Tri-licensed GPL-3.0 / BSD-style / original HIDAPI; <b>the choice is the distributor's</b>. Manta Monitor <b>elects the BSD-style licence</b>. The presence of <code>LICENSE-gpl3.txt</code> in the package does not make GPL terms apply. Recorded explicitly so it is not re-litigated. <b>Met.</b></td>
+    </tr>
+  </table>
+
+  <h2>Licence text delivery <span>how the notices reach the user</span></h2>
+
+  <p>
+    Every licence here is discharged by shipping its text with the binaries.
+    Where that text physically sits differs by package, so it is recorded
+    explicitly:
+  </p>
+
+  <table>
+    <tr><th>Package</th><th>Where the notices are</th></tr>
+    <tr>
+      <td class="c"><b>Windows — folder</b></td>
+      <td><code>app\LICENSE</code> and <code>app\THIRD-PARTY-NOTICES.md</code>,
+          plus <code>app\ui\assets\fonts\OFL.txt</code> for the webfonts.
+          Present in the zip. <b>Met.</b></td>
+    </tr>
+    <tr>
+      <td class="c"><b>Windows — single file</b></td>
+      <td>Embedded in the executable and written to <code>data\</code> on first
+          run, alongside the font licence which remains readable inside the
+          bundled <code>ui/</code>. The text is distributed with the binary in
+          both senses: it travels inside it and lands on disk beside it.
+          <b>Met.</b></td>
+    </tr>
+    <tr>
+      <td class="c"><b>macOS · Steam Deck</b></td>
+      <td>Inside the application bundle and the plugin payload respectively,
+          unchanged. <b>Met.</b></td>
     </tr>
   </table>
 
