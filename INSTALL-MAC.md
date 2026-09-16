@@ -38,9 +38,32 @@ To open it the first time:
 
 If macOS gives you no **Open** option, go to **System Settings → Privacy &
 Security**, scroll down, and click **Open Anyway** next to the Manta Monitor
-message, then try again.
+message, then try again. On macOS 15 (Sequoia) and later this is the only
+route — right-click → Open no longer bypasses the check on its own.
 
 You only do this once. Afterwards it launches normally.
+
+### If it says "not responding"
+
+*"You can't open the application Manta Monitor because it is not responding."*
+
+That message is misleading: nothing is hung. Manta Monitor has no window and no
+Dock icon, so when macOS blocks it the process is killed before it can report
+anything, and the Finder describes the silence that way.
+
+It means the download is still flagged as quarantined. Open **Terminal** and
+run this, which clears the flag on that one app:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Manta Monitor.app"
+```
+
+Then open it again. If it still refuses and you have the Xcode command line
+tools installed:
+
+```bash
+codesign --force --deep --sign - "/Applications/Manta Monitor.app"
+```
 
 > A future signed and notarized release will install without any of this. It
 > needs an Apple Developer account, which is a paid, separate step.

@@ -49,5 +49,27 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
+# Normalise permissions before signing. cp -R carries whatever modes the
+# source had, and ui/ arrived 700 - readable only by whoever built it.
+chmod -R u+rwX,go+rX "$APP"
+
+# Ad-hoc sign, helper first then the bundle.
+#
+# Without this the two slices disagree: the linker ad-hoc signs arm64 by
+# default and leaves x86_64 unsigned, and lipo just concatenates them, so the
+# app carried a signed arm64 slice, an unsigned x86_64 slice and no bundle
+# signature at all. Apple Silicon then runs it while an Intel Mac - or any Mac
+# where the download picked up com.apple.quarantine - has Gatekeeper kill the
+# process on exec. For an LSUIElement app with no window, Finder reports that
+# killed process as "you can't open the application because it is not
+# responding", which is what sent us looking for a broken bundle.
+#
+# Ad-hoc (-) is not notarization and does not stop the first-run warning. It
+# makes the app consistently launchable once the user allows it, which
+# unsigned arm64 code never is.
+codesign --force --timestamp=none --sign - "$APP/Contents/Resources/manta-sensors"
+codesign --force --timestamp=none --sign - "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | sed 's/^/   /'
+
 echo "-> $APP"
 du -sh "$APP" | awk '{print "   size: "$1}'
