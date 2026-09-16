@@ -1,6 +1,6 @@
-# Stages everything that goes to www.gridconfigurator.cn/steam into one folder.
+# Stages everything that goes to www.gridconfigurator.cn/manta into one folder.
 #
-#   pwsh -File web/build-steam-page.ps1
+#   pwsh -File web/build-manta-page.ps1
 #
 # Upload the result as-is; the page links by relative name, so nothing needs
 # editing after upload. Files are renamed to lower-case ASCII without spaces or
@@ -12,13 +12,13 @@
 $ErrorActionPreference = 'Stop'
 $repo  = Split-Path -Parent $PSScriptRoot
 $del   = Join-Path $repo 'Deliverable'
-$out   = Join-Path $del 'web-steam'
+$out   = Join-Path $del 'web-manta'
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
 
 # page + assets
-Copy-Item (Join-Path $PSScriptRoot 'steam/index.html') (Join-Path $out 'index.html')
+Copy-Item (Join-Path $PSScriptRoot 'manta/index.html') (Join-Path $out 'index.html')
 Copy-Item (Join-Path $repo 'build/icon.png')           (Join-Path $out 'manta-logo.png')
 Copy-Item (Join-Path $repo 'ui/assets/fonts')          (Join-Path $out 'fonts') -Recurse
 
