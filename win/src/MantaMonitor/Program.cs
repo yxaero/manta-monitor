@@ -30,6 +30,7 @@ namespace MantaMonitor
         private static HardwareMonitor _hw;
         private static object _latest;
         private static bool _screenshot;
+        private static bool _showPanel;
         private static bool _sim;
         private static MantaLink _link;
         private static Settings _settings;
@@ -55,6 +56,11 @@ namespace MantaMonitor
         private static void Run(string[] args)
         {
             _screenshot = args.Contains("--screenshot");
+            // --show-panel opens the panel and leaves it open, doing nothing
+            // else. The panel is otherwise only reachable by clicking the tray,
+            // which makes it impossible to test: --screenshot drives its own
+            // clicks and so cannot be used to measure anything that interacts.
+            _showPanel = args.Contains("--show-panel");
             _sim = args.Contains("--sim");
 
             // --send-test: arm the link with a known frame and hold it briefly.
@@ -252,7 +258,10 @@ namespace MantaMonitor
 
                 // A dropdown closes when you click away; a window the user
                 // deliberately dragged somewhere does not.
-                _panel.Deactivated2 += () => { if (!_screenshot && !_panel.IsPinned) _panel.Hide(); };
+                _panel.Deactivated2 += () =>
+                {
+                    if (!_screenshot && !_showPanel && !_panel.IsPinned) _panel.Hide();
+                };
                 _panel.Pinned += SavePanelPlacement;
 
                 // Realize the window handle WITHOUT showing the panel. WebView2
@@ -293,6 +302,11 @@ namespace MantaMonitor
                 if (!_sim && _settings.Get<bool>("send", false)) _link.SetArmed(true);
                 PushSensorAccess();
 
+                if (_showPanel)
+                {
+                    TogglePanel();
+                    Log.Info("--show-panel: panel open, staying up");
+                }
                 if (_screenshot) await ScreenshotRunAsync();
             }
             catch (Exception ex)
@@ -676,7 +690,20 @@ namespace MantaMonitor
                 "  bodyW:    document.body.clientWidth," +
                 "  dropW:    document.getElementById('drop').offsetWidth," +
                 "  dropH:    document.getElementById('drop').offsetHeight," +
-                "  headW:    document.querySelector('.head').scrollWidth" +
+                "  headW:    document.querySelector('.head').scrollWidth," +
+                // Which families actually get used, as opposed to merely
+                // declared. check() reporting a face as absent is expected when
+                // nothing on the page renders in it - the browser never fetches
+                // a font it has no text for - so the useful question is whether
+                // any element resolves to it at all.
+                "  usedBy:   (function(){var o={};" +
+                "    document.querySelectorAll('*').forEach(function(e){" +
+                "      var t=0; e.childNodes.forEach(function(c){ if(c.nodeType===3 && c.data.trim()) t++; });" +
+                "      if(!t) return;" +
+                "      var f=getComputedStyle(e).fontFamily.split(',')[0].trim();" +
+                "      if(f.charCodeAt(0)===34) f=f.slice(1,-1);" +
+                "      o[f]=(o[f]||0)+1;});" +
+                "    return o;})()" +
                 "})");
             Log.Info("fonts/layout: " + fonts);
             Console.WriteLine("FONTS " + fonts);
