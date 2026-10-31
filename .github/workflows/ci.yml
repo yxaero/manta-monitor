@@ -45,6 +45,12 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      # win/build/icon.ico is generated from build/icon.png and gitignored, and
+      # the csproj embeds it - so a clean checkout cannot build without this.
+      # Same invocation package.ps1 uses.
+      - name: Generate app icon
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File win/build/make-icon.ps1
+
       - name: Build
         run: dotnet build win/src/MantaMonitor/MantaMonitor.csproj -c Release
 
