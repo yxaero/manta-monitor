@@ -62,7 +62,8 @@ service, unprivileged agent over local IPC; no game-process injection.
 
 Per `PC数据对接说明.md` v0x01 + `SYSMON_EXPAND_CN.md` §3:
 
-- Device: VID `0x0079` PID `0x198C`, HID interface with usage page `0xFF00`
+- Device: VID `0x1A34`, PID `0x0833` / `0x0834` (controller, XInput / DInput) or
+  `0x0835` / `0x0836` (dongle, XInput / DInput), HID interface with usage page `0xFF00`
 - 64-byte output report: `F1 01 01 cpu% gpu% ram% vram% cpuTemp fps gpuTemp 0…`
   (byte 9 = GPU temp is the zero-protocol-change expansion, page 0 / P+7)
 - 1 Hz while the footer switch is ON, stops within one tick when OFF;

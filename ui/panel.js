@@ -473,8 +473,13 @@ function renderLink() {
     : linkSt.connected
       ? (n > 1 ? `ON · STREAMING TO ${n} PADS AT 1 HZ` : 'ON · CPU · GPU · TEMP STREAMING AT 1 HZ')
       : 'ON · NO DEVICE — CONNECT MANTA BY USB (WIRED MODE)');
+  // ids: "1A34:0833" per distinct connected device, reported by the host.
+  const ids = (linkSt.ids || []).map(id => {
+    const [v, p] = id.split(':');
+    return `VID ${v} · PID ${p}`;
+  }).join(' + ');
   set('link-dev', linkSt.connected
-    ? `CONNECTED${n > 1 ? ' ×' + n : ''} · VID 0079 · PID 198C`
+    ? `CONNECTED${n > 1 ? ' ×' + n : ''}${ids ? ' · ' + ids : ''}`
     : 'NOT FOUND · REQUIRES USB WIRED MODE');
 }
 let sensorAccessAt = 0;

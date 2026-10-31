@@ -10,12 +10,20 @@
 // Stops within one tick when disarmed. Streams to EVERY connected Manta —
 // the protocol is one-way fire-and-forget, so multiple pads simply all
 // receive the same frame. Rescan every tick: replug/extra pads just work.
-// VID/PID can vary between firmware builds (per the protocol doc) — both are
-// overridable via settings.json (mantaVid / mantaPid, numbers).
+// Matches every factory VID/PID in protocol/manta-devices.json. A single pair
+// can still be forced via settings.json (mantaVid / mantaPid, numbers).
 let HID = null;
 try { HID = require('node-hid'); } catch (e) { console.error('node-hid unavailable:', e.message); }
 
-const DEFAULT_VID = 0x0079, DEFAULT_PID = 0x198c;
+const DEVICE_IDS = [
+  [0x1a34, 0x0833],   // controller, XInput
+  [0x1a34, 0x0834],   // controller, DInput
+  [0x1a34, 0x0835],   // dongle, XInput
+  [0x1a34, 0x0836],   // dongle, DInput
+];
+// Pre-factory firmware's ID. A saved override equal to it is a stale default
+// from an older build, not a choice - see "legacy" in manta-devices.json.
+const LEGACY_VID = 0x0079, LEGACY_PID = 0x198c;
 const USAGE_PAGE = 0xff00, REPORT_ID = 0xf1;
 const SEND_HZ_MS = 1000;
 
@@ -48,12 +56,16 @@ function encodeSysmon(s) {
   return buf;
 }
 
+const hex4 = n => n.toString(16).toUpperCase().padStart(4, '0');
+
 class MantaLink {
   constructor(onStatus, opts = {}) {
-    this.onStatus = onStatus;    // ({armed, connected, count}) => void
-    this.vid = opts.vid || DEFAULT_VID;
-    this.pid = opts.pid || DEFAULT_PID;
+    this.onStatus = onStatus;    // ({armed, connected, count, ids}) => void
+    const { vid, pid } = opts;
+    this.ids = vid && pid && !(vid === LEGACY_VID && pid === LEGACY_PID)
+      ? [[vid, pid]] : DEVICE_IDS;
     this.devs = new Map();       // path -> HID.HID
+    this.idOf = new Map();       // path -> "1A34:0833"
     this.armed = false;
     this.timer = null;
     this.latest = null;          // last sensor snapshot
@@ -62,7 +74,8 @@ class MantaLink {
   update(snapshot) { this.latest = snapshot; }
 
   status() {
-    return { armed: this.armed, connected: this.devs.size > 0, count: this.devs.size, hid: !!HID };
+    return { armed: this.armed, connected: this.devs.size > 0, count: this.devs.size, hid: !!HID,
+             ids: [...new Set(this.idOf.values())] };
   }
   emit() { this.onStatus(this.status()); }
 
@@ -71,20 +84,25 @@ class MantaLink {
     if (!HID) return;
     let found = [];
     try {
-      found = HID.devices(this.vid, this.pid)
-        .filter(d => d.usagePage === USAGE_PAGE && d.path);
+      found = HID.devices()
+        .filter(d => this.ids.some(([v, p]) => d.vendorId === v && d.productId === p)
+                     && d.usagePage === USAGE_PAGE && d.path);
     } catch (e) { return; }
-    const paths = new Set(found.map(d => d.path));
+    const idOf = new Map(found.map(d => [d.path, `${hex4(d.vendorId)}:${hex4(d.productId)}`]));
     const before = this.devs.size;
     for (const [p, dev] of this.devs) {
-      if (!paths.has(p)) { try { dev.close(); } catch (e) {} this.devs.delete(p); }
+      if (!idOf.has(p)) {
+        try { dev.close(); } catch (e) {}
+        this.devs.delete(p); this.idOf.delete(p);
+      }
     }
-    for (const p of paths) {
+    for (const [p, id] of idOf) {
       if (this.devs.has(p)) continue;
       try {
         const dev = new HID.HID(p);
         dev.on('error', () => this.dropOne(p));
         this.devs.set(p, dev);
+        this.idOf.set(p, id);
       } catch (e) { /* claimed or transient — retry next tick */ }
     }
     if (this.devs.size !== before) this.emit();
@@ -93,11 +111,13 @@ class MantaLink {
   dropOne(path) {
     const dev = this.devs.get(path);
     if (dev) { try { dev.close(); } catch (e) {} }
+    this.idOf.delete(path);
     if (this.devs.delete(path)) this.emit();
   }
 
   dropAll() {
     for (const [, dev] of this.devs) { try { dev.close(); } catch (e) {} }
+    this.idOf.clear();
     if (this.devs.size) { this.devs.clear(); this.emit(); }
   }
 

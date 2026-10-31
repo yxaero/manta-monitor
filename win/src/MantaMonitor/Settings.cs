@@ -47,9 +47,12 @@ namespace MantaMonitor
             { "send", false },
             { "theme", new Dictionary<string, object> { { "base", "oceanic" }, { "accent", "lime" } } },
             { "launchAtLogin", false },
-            // Override if a firmware build enumerates differently.
-            { "mantaVid", 0x0079 },
-            { "mantaPid", 0x198C },
+            // Force one VID/PID instead of every factory ID in MantaLink.
+            // null = all of them. Older builds wrote the pre-factory
+            // 0x0079/0x198C here as the default; MantaLink treats that pair
+            // as unset, so upgraded installs still find the pad.
+            { "mantaVid", null },
+            { "mantaPid", null },
             // Tray appearance. Mirrors the menubar block in src/settings.js so a
             // settings.json is portable between the Electron and .NET hosts.
             // metrics is an ordered subset of TrayIcon.MetricOrder.

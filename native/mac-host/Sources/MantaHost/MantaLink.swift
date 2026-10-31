@@ -13,14 +13,22 @@ import IOKit.hid
 /// Normative wire format: protocol/sysmon-v1.md. encodeSysmon is held to the
 /// same golden vectors as the JS and Python encoders (protocol/test-vectors.json).
 final class MantaLink {
-    static let defaultVID = 0x0079
-    static let defaultPID = 0x198c
+    /// Factory VID/PIDs, protocol/manta-devices.json. All are matched; only the
+    /// vendor interface (usage page 0xFF00) of whichever is present is written.
+    static let deviceIDs: [(vid: Int, pid: Int)] = [
+        (0x1A34, 0x0833),   // controller, XInput
+        (0x1A34, 0x0834),   // controller, DInput
+        (0x1A34, 0x0835),   // dongle, XInput
+        (0x1A34, 0x0836),   // dongle, DInput
+    ]
+    /// Pre-factory firmware's ID. A saved override equal to it is a stale
+    /// default from an older build, not a choice - see "legacy" in manta-devices.json.
+    static let legacyID = (vid: 0x0079, pid: 0x198C)
     static let usagePage = 0xFF00
     static let reportID: UInt8 = 0xF1
     static let frameBytes = 64
 
-    private let vid: Int
-    private let pid: Int
+    private let ids: [(vid: Int, pid: Int)]
     private var manager: IOHIDManager?
     private var devices: [IOHIDDevice] = []
     private var timer: Timer?
@@ -34,8 +42,11 @@ final class MantaLink {
     private(set) var sawNonVendorOnly = false
 
     init(vid: Int? = nil, pid: Int? = nil, onStatus: @escaping ([String: Any]) -> Void) {
-        self.vid = vid ?? MantaLink.defaultVID
-        self.pid = pid ?? MantaLink.defaultPID
+        if let vid, let pid, (vid, pid) != MantaLink.legacyID {
+            ids = [(vid, pid)]
+        } else {
+            ids = MantaLink.deviceIDs
+        }
         self.onStatus = onStatus
         startManager()
     }
@@ -71,9 +82,10 @@ final class MantaLink {
     // ── device discovery ─────────────────────────────────────────────────────
     private func startManager() {
         let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        let match: [String: Any] = [kIOHIDVendorIDKey as String: vid,
-                                    kIOHIDProductIDKey as String: pid]
-        IOHIDManagerSetDeviceMatching(mgr, match as CFDictionary)
+        let match: [[String: Any]] = ids.map {
+            [kIOHIDVendorIDKey as String: $0.vid, kIOHIDProductIDKey as String: $0.pid]
+        }
+        IOHIDManagerSetDeviceMatchingMultiple(mgr, match as CFArray)
         IOHIDManagerScheduleWithRunLoop(mgr, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         IOHIDManagerOpen(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
 
@@ -148,7 +160,19 @@ final class MantaLink {
 
     func status() -> [String: Any] {
         ["armed": armed, "connected": !devices.isEmpty, "pads": devices.count,
-         "usagePageMismatch": sawNonVendorOnly]
+         "usagePageMismatch": sawNonVendorOnly, "ids": connectedIDs()]
+    }
+
+    /// "1A34:0833" per distinct connected device, for the panel's status line.
+    private func connectedIDs() -> [String] {
+        var seen: [String] = []
+        for dev in devices {
+            let v = IOHIDDeviceGetProperty(dev, kIOHIDVendorIDKey as CFString) as? Int ?? 0
+            let p = IOHIDDeviceGetProperty(dev, kIOHIDProductIDKey as CFString) as? Int ?? 0
+            let id = String(format: "%04X:%04X", v, p)
+            if !seen.contains(id) { seen.append(id) }
+        }
+        return seen
     }
 
     private func emit() { onStatus(status()) }

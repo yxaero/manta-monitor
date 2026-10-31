@@ -13,8 +13,8 @@ const DEFAULTS = {
   // 'unset' -> ask on first run | 'granted' -> elevate at launch
   // 'declined' -> run reduced, never ask again (re-enable in Settings)
   sensorAccess: 'unset',
-  // Manta USB IDs — override in settings.json if a firmware build enumerates
-  // differently (numbers, e.g. 121 / 6540 or 0x0079 / 0x198C as decimals)
+  // Force one Manta USB ID instead of every factory one (src/manta-link.js).
+  // Numbers, e.g. 6708 / 2099 for 0x1A34 / 0x0833. null = all factory IDs.
   mantaVid: null,
   mantaPid: null,
   // Menu-bar appearance. `metrics` is an ordered subset of the ids in

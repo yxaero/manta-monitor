@@ -24,9 +24,29 @@ namespace MantaMonitor
     {
         private const int VendorUsagePage = 0xFF00;
 
-        private readonly int _vid;
-        private readonly int _pid;
+        /// <summary>
+        /// Factory VID/PIDs, protocol/manta-devices.json. All are matched; only
+        /// the vendor interface of whichever is present is opened.
+        /// </summary>
+        private static readonly (int Vid, int Pid)[] DeviceIds =
+        {
+            (0x1A34, 0x0833),   // controller, XInput
+            (0x1A34, 0x0834),   // controller, DInput
+            (0x1A34, 0x0835),   // dongle, XInput
+            (0x1A34, 0x0836),   // dongle, DInput
+        };
+
+        /// <summary>
+        /// Pre-factory firmware's ID, which older builds of this host wrote into
+        /// settings.json as the default. A saved pair equal to it is that stale
+        /// default rather than a choice, so it must not pin the link to a device
+        /// that no longer exists.
+        /// </summary>
+        private const int LegacyVid = 0x0079, LegacyPid = 0x198C;
+
+        private readonly (int Vid, int Pid)[] _ids;
         private readonly Dictionary<string, HidStream> _open = new Dictionary<string, HidStream>();
+        private readonly Dictionary<string, string> _idOf = new Dictionary<string, string>();
         private readonly Action _onStatusChanged;
 
         private System.Windows.Forms.Timer _timer;
@@ -35,11 +55,13 @@ namespace MantaMonitor
         private string _lastError;
         private bool _warnedThisState;
 
-        public MantaLink(Action onStatusChanged, int vid = 0x0079, int pid = 0x198C)
+        /// <param name="vid">settings.json override; null (or the legacy pair) means every factory ID.</param>
+        public MantaLink(Action onStatusChanged, int? vid = null, int? pid = null)
         {
             _onStatusChanged = onStatusChanged;
-            _vid = vid;
-            _pid = pid;
+            _ids = vid.HasValue && pid.HasValue && !(vid == LegacyVid && pid == LegacyPid)
+                ? new[] { (vid.Value, pid.Value) }
+                : DeviceIds;
         }
 
         public bool Armed => _armed;
@@ -53,6 +75,7 @@ namespace MantaMonitor
             count = _open.Count,
             hid = true,
             error = _lastError,
+            ids = _idOf.Values.Distinct().ToArray(),
         };
 
         public void Update(Telemetry t) => _latest = t;
@@ -121,7 +144,9 @@ namespace MantaMonitor
             IEnumerable<HidDevice> found;
             try
             {
-                found = DeviceList.Local.GetHidDevices(_vid, _pid).Where(IsVendorInterface).ToList();
+                found = DeviceList.Local.GetHidDevices()
+                    .Where(d => _ids.Any(i => i.Vid == d.VendorID && i.Pid == d.ProductID))
+                    .Where(IsVendorInterface).ToList();
             }
             catch (Exception e)
             {
@@ -155,6 +180,7 @@ namespace MantaMonitor
                     }
                     stream.WriteTimeout = 1000;
                     _open[dev.DevicePath] = stream;
+                    _idOf[dev.DevicePath] = dev.VendorID.ToString("X4") + ":" + dev.ProductID.ToString("X4");
                     _lastError = null;
                     _warnedThisState = false;
                     Log.Info("manta connected: " + dev.GetFriendlyName() + " @ " + dev.DevicePath);
@@ -190,6 +216,7 @@ namespace MantaMonitor
         {
             if (!_open.TryGetValue(path, out var s)) return;
             _open.Remove(path);
+            _idOf.Remove(path);
             try { s.Dispose(); } catch { }
         }
 

@@ -21,7 +21,14 @@ import time
 
 import decky  # type: ignore
 
-VIDPID = "00000079:0000198C"          # uppercase-hex form used in hidraw uevent HID_ID
+# Factory VID/PIDs (protocol/manta-devices.json), in the uppercase-hex form used
+# in the hidraw uevent HID_ID: controller XInput/DInput, dongle XInput/DInput.
+VIDPIDS = (
+    "00001A34:00000833",
+    "00001A34:00000834",
+    "00001A34:00000835",
+    "00001A34:00000836",
+)
 SEND_HZ = 1.0
 FPS_DIR = "/tmp/manta-fps"
 USER_HOME = getattr(decky, "DECKY_USER_HOME", "/home/deck")
@@ -456,7 +463,7 @@ class Pads:
         nodes = []
         for h in key:
             uevent = (read_file(os.path.join(h, "device", "uevent")) or "").upper()
-            if VIDPID not in uevent:
+            if not any(v in uevent for v in VIDPIDS):
                 continue
             # prefer the vendor-defined interface: descriptor starts 06 00 FF
             try:

@@ -13,8 +13,8 @@
 # the pad, (3) pad in an emulation-cartridge mode (GameCube/DS4/...). Those
 # three runs answer every open Deck question in the plan.
 
-VID=0079          # Genki Manta
-MATCH=00000079    # HID_ID vendor field, as it appears in uevent
+VID=1a34          # Genki Manta (factory firmware)
+MATCH=00001A34    # HID_ID vendor field, as it appears in uevent
 
 echo "=================== HOST ==========================="
 echo "kernel : $(uname -r)"
@@ -110,7 +110,7 @@ for h in /sys/class/hidraw/hidraw*; do
   echo "$(basename "$h"): $id | $name"
   echo "    desc_head=$desc  node=$perms"
 done
-echo "(vendor page interface starts 0600ff; Manta HID_ID should contain $MATCH:0000198C)"
+echo "(vendor page interface starts 0600ff; Manta HID_ID should contain $MATCH:00000833..00000836)"
 echo "(node perms matter: 0600 root:root means we need root or a uaccess udev rule)"
 
 echo
@@ -220,7 +220,7 @@ for h in sorted(glob.glob('/sys/class/hidraw/hidraw*')):
         ue = open(h + '/device/uevent').read().upper()
     except OSError:
         continue
-    if '00000079' not in ue.replace('0X', ''):
+    if '00001A34' not in ue.replace('0X', ''):
         continue
     found = True
     try:
@@ -274,7 +274,7 @@ for h in sorted(glob.glob('/sys/class/hidraw/hidraw*')):
     print()
 
 if not found:
-    print('No hidraw node with vendor 0079 matched.')
+    print('No hidraw node with vendor 1A34 matched.')
     print('  - pad in wireless/BLE mode? SYSMON is documented as wired-only.')
     print('  - emulation cartridge inserted? that firmware takes over the USB interface.')
     print('  - check the lsusb output above and record the actual VID/PID.')

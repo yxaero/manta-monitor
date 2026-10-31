@@ -1,13 +1,46 @@
 {
-  "$comment": "Device table consumed by src/manta-link.js, deck/manta-link/main.py, and the udev-rule generator. The SELECTION RULES differ per platform by necessity - Windows enumerates each HID top-level collection as its own interface, macOS hidapi reports the device's primary usage page, Linux reads the report descriptor - but the DATA they consult is this one file. Today the VID/PID is a hardcoded constant in three places; deck/README.md's documented remedy for a firmware revision is 'SSH in and edit main.py'.",
-  "version": 1,
+  "$comment": "Device table for every host: src/manta-link.js, native/mac-host MantaLink.swift, win/src/MantaMonitor/MantaLink.cs, deck/manta-link/main.py, and the udev-rule generator. The SELECTION RULES differ per platform by necessity - Windows enumerates each HID top-level collection as its own interface, macOS hidapi reports the device's primary usage page, Linux reads the report descriptor - but the DATA they consult is this one file. Each host still carries the VID/PID list as a constant, so a change here must be mirrored in all four.",
+  "version": 2,
+  "legacy": {
+    "$note": "Pre-factory firmware enumerated as 0x0079:0x198C, and the Windows host wrote that pair into settings.json as its default. Every host treats a saved mantaVid/mantaPid equal to it as unset, so an upgraded install picks up the factory IDs instead of searching for a device that no longer exists.",
+    "vid": "0x0079",
+    "pid": "0x198C"
+  },
   "devices": [
     {
-      "id": "manta-wired-native",
-      "label": "Manta (wired, native mode)",
-      "vid": "0x0079",
-      "pid": "0x198C",
-      "mode": "native",
+      "id": "manta-controller-xinput",
+      "label": "Manta controller (XInput)",
+      "vid": "0x1A34",
+      "pid": "0x0833",
+      "mode": "xinput",
+      "sysmon": true,
+      "usagePage": "0xFF00",
+      "descriptorPrefix": "06 00 ff",
+      "reportId": "0xF1",
+      "reportLength": 64,
+      "transports": ["write", "HIDIOCSOUTPUT", "HIDIOCSFEATURE"],
+      "verified": false
+    },
+    {
+      "id": "manta-controller-dinput",
+      "label": "Manta controller (DInput)",
+      "vid": "0x1A34",
+      "pid": "0x0834",
+      "mode": "dinput",
+      "sysmon": true,
+      "usagePage": "0xFF00",
+      "descriptorPrefix": "06 00 ff",
+      "reportId": "0xF1",
+      "reportLength": 64,
+      "transports": ["write", "HIDIOCSOUTPUT", "HIDIOCSFEATURE"],
+      "verified": false
+    },
+    {
+      "id": "manta-dongle-xinput",
+      "label": "Manta dongle (XInput)",
+      "vid": "0x1A34",
+      "pid": "0x0835",
+      "mode": "xinput",
       "sysmon": true,
       "usagePage": "0xFF00",
       "descriptorPrefix": "06 00 ff",
@@ -15,18 +48,26 @@
       "reportLength": 64,
       "transports": ["write", "HIDIOCSOUTPUT", "HIDIOCSFEATURE"],
       "verified": false,
-      "$note": "The ONLY configuration any implementation currently targets, and it is unverified on Linux and macOS. transports[] is the probe-once-and-cache ladder; deck/probe.sh --send determines the winner."
+      "$note": "sysmon: SYSMON_EXPAND_CN.md 8 says wired-only; MANTA_MONITOR_BRIEF.md 9 says the dongle carries it. Listed so a dongle that does expose the vendor interface is found; one that does not is skipped by the usage-page filter, exactly like a non-vendor interface on the controller."
+    },
+    {
+      "id": "manta-dongle-dinput",
+      "label": "Manta dongle (DInput)",
+      "vid": "0x1A34",
+      "pid": "0x0836",
+      "mode": "dinput",
+      "sysmon": true,
+      "usagePage": "0xFF00",
+      "descriptorPrefix": "06 00 ff",
+      "reportId": "0xF1",
+      "reportLength": 64,
+      "transports": ["write", "HIDIOCSOUTPUT", "HIDIOCSFEATURE"],
+      "verified": false,
+      "$note": "See manta-dongle-xinput."
     }
   ],
   "pending": {
     "$comment": "Populated from deck/probe.sh runs 2 and 3, and from factory question 3 in protocol/sysmon-v1.md. Empty entries are placeholders, not data.",
-    "dongle": {
-      "label": "Manta 2.4G dongle",
-      "vid": null,
-      "pid": null,
-      "sysmon": null,
-      "$note": "sysmon: SYSMON_EXPAND_CN.md 8 says wired-only; MANTA_MONITOR_BRIEF.md 9 says the dongle carries it. Probe run 2 settles it. A docked Deck or a wireless desktop is the best case for this feature, so the answer is product-shaping."
-    },
     "emulationModes": {
       "$note": "Emulation-cartridge firmware takes over the USB interface and SYSMON stops. These VID/PIDs let the UI say 'Manta is in GameCube mode - monitoring needs native mode' instead of 'No pad'. On a Deck the pad is plugged in to be PLAYED with, so this is the common case, not a corner case.",
       "devices": []

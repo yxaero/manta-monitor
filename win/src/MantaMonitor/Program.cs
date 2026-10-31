@@ -154,7 +154,7 @@ namespace MantaMonitor
                 {
                     _bridge?.Emit("link", _link.Status());
                     RefreshTrayIcon();
-                }, _settings.Get<int>("mantaVid", 0x0079), _settings.Get<int>("mantaPid", 0x198C));
+                }, _settings.Get<int?>("mantaVid"), _settings.Get<int?>("mantaPid"));
 
                 _bridge = new Bridge();
                 _panel = new PanelForm();
