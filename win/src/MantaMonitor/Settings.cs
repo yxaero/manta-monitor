@@ -53,6 +53,11 @@ namespace MantaMonitor
             // as unset, so upgraded installs still find the pad.
             { "mantaVid", null },
             { "mantaPid", null },
+            // Substring match against a GPU adapter name (see sensors.txt from
+            // --sensors). Empty means auto-pick: most dedicated VRAM, vendor as
+            // tie-break. Needed on machines with two real discrete GPUs, where
+            // that heuristic has no principled way to know which one you mean.
+            { "gpuOverride", "" },
             // Tray appearance. Mirrors the menubar block in src/settings.js so a
             // settings.json is portable between the Electron and .NET hosts.
             // metrics is an ordered subset of TrayIcon.MetricOrder.

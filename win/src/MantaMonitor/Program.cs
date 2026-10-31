@@ -141,13 +141,14 @@ namespace MantaMonitor
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Init();
 
+                _settings = new Settings();
+
                 if (!_sim)
                 {
-                    _hw = new HardwareMonitor();
+                    _hw = new HardwareMonitor { GpuOverride = _settings.Get<string>("gpuOverride", "") };
                     _hw.Open();
                 }
 
-                _settings = new Settings();
                 _menubar = TrayIcon.Config.From(_settings);
 
                 _link = new MantaLink(() =>
@@ -180,6 +181,11 @@ namespace MantaMonitor
                             break;
                         case "mode":
                             _settings.Set("mode", Convert.ToString(v));
+                            break;
+                        case "gpuOverride":
+                            var gpuOverride = Convert.ToString(v) ?? "";
+                            _settings.Set("gpuOverride", gpuOverride);
+                            if (_hw != null) _hw.GpuOverride = gpuOverride;
                             break;
                         case "sensorAccess":
                             // The ENABLE button in Settings. The panel sends this

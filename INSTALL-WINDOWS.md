@@ -178,9 +178,16 @@ These work without any of that:
 
 - **Per-app FPS.** The frame-rate counter needs a capture backend that is not in
   the portable build, so FPS reads **—**. Nothing else depends on it.
-- **A second GPU.** On a PC with more than one graphics adapter the panel shows
-  the one with the most dedicated video memory — your discrete card, not the
-  chip built into the processor.
+- **Two GPUs at once.** The panel shows one adapter. On a PC with an
+  integrated chip plus a discrete card, it auto-picks the one with the most
+  dedicated video memory — your discrete card, not the one built into the
+  processor. On a PC with **two real discrete GPUs**, that guess has no
+  principled way to know which one you mean; run `Manta Monitor.exe
+  --sensors` to write `data\sensors.txt` with every adapter's exact name,
+  then close the app, add `"gpuOverride": "<part of that name>"` to
+  `data\settings.json` — for example `"gpuOverride": "3090"` — and start it
+  again. Whichever adapter it picks is still the only one shown; the other
+  one's readings are not tracked at all.
 
 ---
 

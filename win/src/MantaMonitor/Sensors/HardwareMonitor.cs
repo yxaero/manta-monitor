@@ -30,9 +30,19 @@ namespace MantaMonitor.Sensors
         private int _threadCount;
         private bool _opened;
         private bool _loggedShape;
+        private bool _loggedBadOverride;
 
         public bool MsrAvailable { get; private set; }
         public string LastError { get; private set; }
+
+        /// <summary>
+        /// Substring match (case-insensitive) against a GPU adapter's name,
+        /// for machines with two real discrete GPUs where PickGpu's
+        /// most-VRAM heuristic cannot know which one you mean. Empty or no
+        /// match falls back to that heuristic. Settable any time - PickGpu
+        /// runs fresh on every snapshot, so no re-open is needed.
+        /// </summary>
+        public string GpuOverride { get; set; } = "";
 
         /// <summary>The seven values the pad displays, from the last snapshot.</summary>
         public Telemetry LastTelemetry { get; private set; }
@@ -118,6 +128,10 @@ namespace MantaMonitor.Sensors
         /// Dedicated VRAM separates them reliably: on this machine the AMD
         /// integrated GPU reports no VRAM sensors at all, while the RTX 3090
         /// reports 24 GB. Vendor order is kept only as a tie-break.
+        ///
+        /// This still guesses wrong with two real discrete GPUs - there is no
+        /// principled way to know which one the user means, so GpuOverride
+        /// (checked first, below) is the escape hatch for that case.
         /// </summary>
         private IHardware PickGpu()
         {
@@ -126,6 +140,19 @@ namespace MantaMonitor.Sensors
                 h.HardwareType == HardwareType.GpuAmd ||
                 h.HardwareType == HardwareType.GpuIntel).ToList();
             if (gpus.Count == 0) return null;
+
+            if (!string.IsNullOrWhiteSpace(GpuOverride))
+            {
+                var match = gpus.FirstOrDefault(h =>
+                    h.Name.IndexOf(GpuOverride, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (match != null) return match;
+                if (!_loggedBadOverride)
+                {
+                    _loggedBadOverride = true;
+                    Log.Warn("gpuOverride \"" + GpuOverride + "\" matched no adapter - falling back to auto-pick");
+                }
+            }
+
             if (gpus.Count == 1) return gpus[0];
 
             int Rank(IHardware h) =>
