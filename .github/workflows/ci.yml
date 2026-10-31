@@ -59,12 +59,17 @@ jobs:
       # Python - Math.Round(42.5) is 42 - so this guard is not theoretical.
       - name: SYSMON protocol conformance (C#)
         shell: pwsh
+        # Same gate as package.ps1: wait for the exe (a GUI-subsystem app is
+        # not waited on by a bare &), read data\protocol-check.txt, and treat
+        # a missing result as a failure rather than a pass.
         run: |
-          $exe = "win/src/MantaMonitor/bin/Release/net48/Manta Monitor.exe"
-          & $exe --check-protocol
-          $out = "win/src/MantaMonitor/bin/Release/net48/protocol-check.txt"
-          if (Test-Path $out) { Get-Content $out }
-          if (Select-String -Path $out -Pattern "FAILED" -Quiet) { exit 1 }
+          $bin = "win/src/MantaMonitor/bin/Release/net48"
+          $p = Start-Process -FilePath "$bin/Manta Monitor.exe" -ArgumentList '--check-protocol' `
+                             -Wait -PassThru -NoNewWindow
+          $out = "$bin/data/protocol-check.txt"
+          if (-not (Test-Path $out)) { Write-Error "protocol check produced no result"; exit 1 }
+          Get-Content $out
+          if ($p.ExitCode -ne 0 -or (Select-String -Path $out -Pattern "FAILED" -Quiet)) { exit 1 }
 
   lint:
     name: Syntax
