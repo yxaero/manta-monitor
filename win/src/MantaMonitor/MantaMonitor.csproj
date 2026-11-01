@@ -9,7 +9,12 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>MantaMonitor</RootNamespace>
     <AssemblyName>Manta Monitor</AssemblyName>
-    <LangVersion>latest</LangVersion>
+    <!-- 12, not latest: the language must not change with the SDK that
+         happens to build it. C# 14 (SDK 10) binds array.SequenceEqual and
+         array.Contains to the span overloads, which on .NET Framework call
+         Equals on each element and throw on a null one: CI's runner, which
+         has SDK 10, failed the protocol self-check that way. -->
+    <LangVersion>12</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
