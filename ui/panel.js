@@ -4,7 +4,36 @@
    main process. Absent sensors arrive as null and render as "—", never 0. */
 
 const el = id => document.getElementById(id);
-const set = (id, v) => { const e = el(id); if (e) e.textContent = v; };
+// ── DOM writes ───────────────────────────────────────────────────────────────
+// Each sample used to rewrite every figure, pill, bar and chart, changed or
+// not. With the panel open on macOS, WebKit's WebContent process grew about
+// 1 MB a minute at a 0.5 s poll and kept it, in step with those writes: a
+// render() that wrote nothing stayed flat. Per-sample writes go through these,
+// which leave a value the element already has alone; a new text goes into the
+// element's own text node instead of a new node replacing it.
+// Only when just digits change, though: WebKitGTK 2.54 lays out new node
+// data but does not re-size an auto grid track around it, so BOARD POWER
+// going from '89 W' to '105 W' wrapped in the old column and stayed on two
+// lines. A new node is re-measured. The values in auto tracks (.drgrid,
+// .dr.wide) are monospaced, so digits for digits cannot change their width.
+const shape = s => s.replace(/[0-9]/g, '0');
+function txt(e, v) {
+  if (!e) return;
+  v = v === null || v === undefined ? '' : String(v);
+  const t = e.firstChild;
+  if (t && t.nodeType === 3 && !t.nextSibling && shape(t.data) === shape(v)) { if (t.data !== v) t.data = v; }
+  else if (e.textContent !== v) e.textContent = v;
+}
+const set = (id, v) => txt(el(id), v);
+const attr = (e, k, v) => { if (e && e.getAttribute(k) !== v) e.setAttribute(k, v); };
+const cls = (e, v) => { if (e.className !== v) e.className = v; };
+const hide = (e, v) => { if (e.hidden !== v) e.hidden = v; };
+// Compared with what was last written here, not read back: a browser returns
+// a style in its own form ('33.333333333333336%' comes back as '33.3333%').
+function sty(e, k, v) {
+  const w = e.__sty || (e.__sty = {});
+  if (w[k] !== v) { w[k] = v; e.style[k] = v; }
+}
 const f1 = v => (v === null || v === undefined ? '—' : v.toFixed(1));
 const f0 = v => (v === null || v === undefined ? '—' : String(Math.round(v)));
 // Watts, at a precision that suits the part. A desktop CPU idles around 15 W
@@ -13,7 +42,22 @@ const f0 = v => (v === null || v === undefined ? '—' : String(Math.round(v)));
 // means no sensor. Sub-10 W readings therefore keep one decimal.
 const watt = v => (v === null || v === undefined ? '—'
   : Math.abs(v) < 10 ? (Math.round(v * 10) / 10).toFixed(1) : String(Math.round(v)));
-const N = 44;                      // history depth (brief §8)
+// VRAM totals, in GB. Whole numbers suit a discrete card (8, 12, 24), but an
+// APU's carve-out is a fraction of one: the Windows host reports a Radeon
+// iGPU's 512 MB as 0.5, which Math.round() printed as "1". Below 10 GB one
+// decimal stays, minus a trailing ".0", so an 8 GB card still reads 8.
+const gbT = v => (v === null || v === undefined ? '—'
+  : v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v)));
+// A drive's fill as "used<sep>capacity unit". TB to one decimal suits desktop
+// drives, but a small Linux box's 30 GB disk read "0.0 / 0.0 TB": below
+// 1000 GB (the threshold buildFull's gb() uses) both figures are in GB.
+function capTxt(capGB, usedPct, sep) {
+  const used = capGB * usedPct / 100;
+  return capGB >= 1000
+    ? `${(used / 1000).toFixed(1)}${sep}${(capGB / 1000).toFixed(1)} TB`
+    : `${used < 10 ? used.toFixed(1) : Math.round(used)}${sep}${Math.round(capGB)} GB`;
+}
+const N = 44;                     // history depth (brief §8)
 
 let S = null;                      // latest snapshot
 let linkSt = { armed: false, connected: false };
@@ -36,27 +80,44 @@ function area(fillEl, lineEl, arr, w, h, fixed) {
   const lo = fixed ? fixed[0] : Math.min(...arr), hi = fixed ? fixed[1] : Math.max(...arr);
   const P = pts(arr, w, h, lo, hi);
   const d = P.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-  if (lineEl) lineEl.setAttribute('points', d);
-  if (fillEl) fillEl.setAttribute('d', `M0,${h} L${d.replace(/ /g, ' L')} L${w},${h} Z`);
+  attr(lineEl, 'points', d);
+  attr(fillEl, 'd', `M0,${h} L${d.replace(/ /g, ' L')} L${w},${h} Z`);
 }
 function mirror(fillEl, lineEl, arr, w, h, dir, cap) {
   if (!arr) return;
   const half = h / 2, ax = half;
   const P = arr.map((v, i) => [i / (arr.length - 1) * w, ax + dir * Math.min(1, v / cap) * (half - 1)]);
   const d = P.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-  if (lineEl) lineEl.setAttribute('points', d);
-  if (fillEl) fillEl.setAttribute('d', `M0,${ax} L${d.replace(/ /g, ' L')} L${w},${ax} Z`);
+  attr(lineEl, 'points', d);
+  attr(fillEl, 'd', `M0,${ax} L${d.replace(/ /g, ' L')} L${w},${ax} Z`);
 }
 const CIRC = 2 * Math.PI * 13;
 function setRing(id, frac, col, label) {
   const arc = el(id + '-a'), tx = el(id + '-t');
   if (!arc) return;
-  arc.setAttribute('stroke-dasharray', CIRC.toFixed(1));
-  arc.setAttribute('stroke-dashoffset', (CIRC * (1 - Math.max(0, Math.min(1, frac || 0)))).toFixed(1));
-  arc.setAttribute('stroke', col);
-  if (tx) { tx.textContent = label; tx.setAttribute('fill', col); }
+  attr(arc, 'stroke-dasharray', CIRC.toFixed(1));
+  attr(arc, 'stroke-dashoffset', (CIRC * (1 - Math.max(0, Math.min(1, frac || 0)))).toFixed(1));
+  attr(arc, 'stroke', col);
+  // The arc is a stroke and keeps the accent itself; the reading is text, so
+  // it takes the accent's text shade (--accT, see applyTheme). warn / err are
+  // already text colours on every base.
+  if (tx) { txt(tx, label); attr(tx, 'fill', col === 'var(--acc)' ? 'var(--accT)' : col); }
 }
-const tempCol = (v, warn, bad) => v === null ? 'var(--faint)' : v >= bad ? 'var(--err)' : v >= warn ? 'var(--warn)' : 'var(--acc)';
+// Per-thread load bars, `room` px wide. A bar is never narrower than 2 px, so
+// at the usual 2 px gaps a wall holds (room + 2) / 4 bars - 24 in the compact
+// row's 96 px column - and at 1 px gaps (.dense) (room + 1) / 3, which is the
+// 32 a 7950X3D needs. Past that, neighbouring threads share a bar showing the
+// busiest of them: a pegged thread still shows, and no thread runs past the
+// column and off the card's edge.
+function drawWall(w, thr, room) {
+  const g = Math.max(1, Math.ceil(thr.length / Math.max(1, Math.floor((room + 1) / 3))));
+  const cols = [];
+  for (let i = 0; i < thr.length; i += g) cols.push(Math.max(...thr.slice(i, i + g)));
+  w.classList.toggle('dense', cols.length > Math.floor((room + 2) / 4));
+  if (w.children.length !== cols.length) w.innerHTML = cols.map(() => '<i></i>').join('');
+  cols.forEach((v, i) => { const b = w.children[i]; sty(b, 'height', Math.max(2, v / 100 * 34) + 'px'); cls(b, v > 70 ? 'hot' : ''); });
+}
+const tempCol = (v, warn, bad) => v == null ? 'var(--faint)' : v >= bad ? 'var(--err)' : v >= warn ? 'var(--warn)' : 'var(--acc)';
 
 // Thermal limits are a property of the silicon, not of the panel. 80/88 °C is
 // right for a desktop x86 part and wrong everywhere else: Apple Silicon runs a
@@ -65,20 +126,34 @@ const tempCol = (v, warn, bad) => v === null ? 'var(--faint)' : v >= bad ? 'var(
 // hardcoded, a healthy Mac or Deck showed a red CPU pill whenever it was busy.
 const TEMP_LIMITS = {
   darwin: { cpu: [95, 103], gpu: [95, 103], hot: [100, 108] },
-  linux:  { cpu: [90, 97],  gpu: [90, 97],  hot: [95, 103] },
+  deck:   { cpu: [90, 97],  gpu: [90, 97],  hot: [95, 103] },
   win32:  { cpu: [80, 88],  gpu: [78, 86],  hot: [88, 95] },
 };
-const tlim = k => (TEMP_LIMITS[platform] || TEMP_LIMITS.win32)[k];
+// Linux is no longer only the Deck: the native Linux host runs on ordinary
+// desktops, whose x86 parts have the same limits they have under Windows. The
+// Deck's APU is recognised by its own CPU name (LCD 0405, OLED 0932) instead.
+const DECK_APU = /\bCustom APU 0(405|932)\b/i;
+const tlim = k => (platform === 'darwin' ? TEMP_LIMITS.darwin
+  : platform === 'linux' && S && DECK_APU.test(S.host.cpuName || '') ? TEMP_LIMITS.deck
+    : TEMP_LIMITS.win32)[k];
 function tpill(id, v, warn, bad, suffix) {
   const e = el(id); if (!e) return;
   if (v === null || v === undefined) {
-    e.textContent = '—'; e.style.color = 'var(--faint)'; e.style.background = 'var(--raised)';
+    txt(e, '—'); sty(e, 'color', 'var(--faint)'); sty(e, 'background', 'var(--raised)');
     return;
   }
   const col = v >= bad ? 'var(--err)' : v >= warn ? 'var(--warn)' : 'var(--ok)';
-  e.textContent = Math.round(v) + (suffix || '°C');
-  e.style.color = col;
-  e.style.background = v >= bad ? 'var(--errF)' : v >= warn ? 'var(--warnF)' : 'var(--okPillF)';
+  txt(e, Math.round(v) + (suffix || '°C'));
+  sty(e, 'color', col);
+  sty(e, 'background', v >= bad ? 'var(--errF)' : v >= warn ? 'var(--warnF)' : 'var(--okPillF)');
+}
+// A drive's SMART tag: red while it reports a fault, and plain again once it
+// stops (the red used to stay on after a recovery).
+function smartTag(e, d) {
+  const bad = !!(d && d.smart && d.smart !== 'OK');
+  txt(e, d && d.smart ? 'SMART ' + d.smart.toUpperCase() : 'SMART —');
+  cls(e, !d || !d.smart ? 'tagdim' : bad ? 'tagerr' : 'tagok');
+  sty(e, 'color', bad ? 'var(--err)' : '');
 }
 // adaptive caps for range bars (floor keeps idle readable, never shrinks)
 const capsSeen = {};
@@ -88,7 +163,7 @@ const cap = (k, v, floor) => {
 };
 
 // ── FULL view markup, built from the actual hardware ─────────────────────────
-const ringSvg = (id, k) => `<svg class="ring" width="38" height="38" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="var(--raised)" stroke-width="3"></circle><circle id="${id}-a" cx="16" cy="16" r="13" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linecap="butt" transform="rotate(-90 16 16)"></circle><text id="${id}-t" class="rl" x="16" y="15.5" text-anchor="middle" dominant-baseline="middle" fill="var(--acc)">—</text><text class="rk" x="16" y="23" text-anchor="middle">${k}</text></svg>`;
+const ringSvg = (id, k) => `<svg class="ring" width="38" height="38" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="var(--raised)" stroke-width="3"></circle><circle id="${id}-a" cx="16" cy="16" r="13" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linecap="butt" transform="rotate(-90 16 16)"></circle><text id="${id}-t" class="rl" x="16" y="15.5" text-anchor="middle" dominant-baseline="middle" fill="var(--accT)">—</text><text class="rk" x="16" y="23" text-anchor="middle">${k}</text></svg>`;
 const traceSvg = (id, h, w) => `<svg style="width:100%;height:${h}px;display:block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path id="${id}-f" class="fA" stroke="none"></path><polyline id="${id}-l" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>`;
 const mirrorSvg = (id, h, w) => `<svg style="width:100%;height:${h}px;display:block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path id="${id}r-f" class="fA" stroke="none"></path><path id="${id}w-f" class="fB" stroke="none"></path><polyline id="${id}r-l" fill="none" stroke="var(--acc)" stroke-width="1"></polyline><polyline id="${id}w-l" fill="none" stroke="var(--ok)" stroke-width="1"></polyline><line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="var(--border)" stroke-width=".5"></line></svg>`;
 // Network rates live in MB/s, but ordinary traffic is a fraction of one — a
@@ -97,9 +172,185 @@ const fmtRate = v => (v === null || v === undefined || Number.isNaN(v)) ? '—'
   : (v < 1 ? Math.round(v * 1024) + ' KB/S' : (Math.round(v * 10) / 10).toFixed(1) + ' MB/S');
 const drGrid = (...rows) => `<div class="drgrid">${rows.filter(Boolean).join('')}</div>`;
 const drw = (n, v) => `<div class="dr wide"><span class="n">${n}</span><span class="v" data-v="${v}">—</span></div>`;
-const dr = (n, v, bar) => `<div class="dr"><span class="n">${n}</span><span class="v" data-v="${v}">—</span>${bar ? `<span class="rowbar"><i data-bar="${bar}"></i></span>` : '<span></span>'}</div>`;
-const sec = (id, title, sum, body) => `<section class="sec"><button class="sh" data-sec="${id}"><span class="cv"></span><span class="t">${title}</span><span class="s" data-s="${sum}">—</span></button><div class="sb" data-body="${id}">${body}</div></section>`;
+// `ord`: a GPU's "#n", kept clear of the name's ellipsis (labHtml)
+const dr = (n, v, bar, ord) => `<div class="dr"><span class="n${ord ? ' nf' : ''}">${ord ? labHtml('nt', n, ord) : n}</span><span class="v" data-v="${v}">—</span>${bar ? `<span class="rowbar"><i data-bar="${bar}"></i></span>` : '<span></span>'}</div>`;
+// `ord` ("#2") sits outside the ellipsis of the title, so a long name that
+// gets cut still shows which of two identical cards this is.
+const sec = (id, title, sum, body, tag, ord) => `<section class="sec"><button class="sh" data-sec="${id}"><span class="cv"></span><span class="t">${title}</span>${ord ? `<span class="ord">${ord}</span>` : ''}${tag ? '<span class="mtag">MANTA</span>' : ''}<span class="s" data-s="${sum}">—</span></button><div class="sb" data-body="${id}">${body}</div></section>`;
 const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ── GPUs (protocol/gpus.md) ──────────────────────────────────────────────────
+// Every GPU is shown; exactly one (gpuSel.index) is the one the pad receives.
+// GV is the latest snapshot's GPU list in one shape, whichever host sent it.
+let GV = null;
+function gpuView(s) {
+  // A host that predates the list (the legacy Electron build) sends only
+  // `gpu`, which is a one-entry list named by host.gpuName.
+  const listed = Array.isArray(s.gpus);
+  const real = listed ? s.gpus : [Object.assign({ id: null, name: s.host.gpuName || null }, s.gpu)];
+  // No GPU at all still gets one row of dashes: that is what the panel always
+  // showed for an absent GPU, and the compact layout keeps its shape.
+  const list = real.length ? real : [Object.assign({ id: null, name: null }, s.gpu)];
+  const sel = (listed && s.gpuSel) || {};
+  const L = gpuLabels(list);
+  return {
+    list, count: real.length, multi: real.length > 1,
+    // -1 (no GPU) still points at the placeholder row, which carries the FPS
+    index: sel.index >= 0 && sel.index < list.length ? sel.index : 0,
+    hasSel: !!(listed && s.gpuSel), auto: sel.auto !== false, missing: !!sel.missing,
+    short: L.short, head: L.head, ord: L.ord, named: L.named,
+  };
+}
+// The tag line and the settings picker are a few dozen monospace characters
+// wide, and a vendor's full name is mostly vendor: "NVIDIA GeForce RTX 3090"
+// says RTX 3090. A family word goes only when a model still follows it
+// ("Radeon RX 7900 XTX" -> RX 7900 XTX); "AMD Radeon(TM) Graphics" is all
+// family and stays RADEON GRAPHICS.
+function shortGpu(name) {
+  let n = String(name || '').trim();
+  // lspci style, "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX
+  // 7900 XT/7900 XTX]": the last bracket is the name people know
+  const br = n.match(/\[([^\]]+)\]\s*$/);
+  if (br) n = br[1];
+  n = n.replace(/\((?:tm|r|c)\)|[™®©]/gi, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:nvidia(?: corporation)?|advanced micro devices,? inc\.?|amd|ati|intel(?: corporation)?|apple)\s+/i, '')
+    .replace(/^(?:geforce|radeon)\s+(?=(?:rtx|gtx|gt|mx|rx|pro|titan|vega|vii)\b)/i, '');
+  const tail = n.match(/^(.*\d.*?)\s+(?:graphics|gpu)$/i);   // "Arc A770 Graphics" -> ARC A770
+  if (tail) n = tail[1];
+  return (n || String(name || '').trim()).toUpperCase();
+}
+// Two identical cards must still be told apart: #1, #2 follow system order,
+// and a GPU with no name is GPU n. Every view names a card from these - the
+// compact row, the picker, the footer, and the full view's section title and
+// POWER row - so one card never goes by two names.
+//   short[i]  the short label ("PRO W5700X #2", "GPU 3")
+//   head[i]   short[i] without its "#n" ("PRO W5700X", "GPU 3")
+//   ord[i]    its "#n" when the short name is shared, else ''
+//   named[i]  false for a GPU with no (or a blank) name
+// Wherever a label can be cut, head and ord are drawn apart (labHtml) so the
+// name gives way and the "#n" stays: twins differ only in that "#n", and a
+// long workstation name ("RTX PRO 6000 BLACKWELL WORKSTATION EDITION") cut as
+// one string lost it first.
+function gpuLabels(list) {
+  const base = list.map(g => (g.name ? shortGpu(g.name) : ''));
+  const ord = base.map((b, i) => (!b || base.filter(x => x === b).length < 2 ? ''
+    : '#' + (base.slice(0, i).filter(x => x === b).length + 1)));
+  const head = base.map((b, i) => b || 'GPU ' + (i + 1));
+  return {
+    short: head.map((h, i) => (ord[i] ? h + ' ' + ord[i] : h)),
+    head, ord, named: base.map(b => !!b),
+  };
+}
+// A label (escaped HTML) whose "#n" survives truncation: `cls` is the span
+// that shrinks and ellipsises, .ord sits beside it and never shrinks. The
+// container lays them out (display:flex). No ord, no second span.
+const labHtml = (cls, text, ord) => `<span class="${cls}">${text}</span>`
+  + (ord ? `<span class="ord">${ord}</span>` : '');
+// History follows the card, not the slot: when a GPU vanishes the next one
+// moves up an index but keeps its own trace.
+const gk = (g, i) => 'gpu:' + (g.id != null ? g.id : '#' + i);
+
+// One compact row per GPU: the markup the single static row used to be, with
+// the index on every id. The name and MANTA tag ride on the big-number line
+// and stay hidden on a one-GPU machine, which therefore looks exactly as before.
+const gpuRowHtml = i => `<div class="row gpurow"><div class="lab">GPU<br>CORE</div><div>`
+  + `<div class="big"><span class="n" id="c-gpu${i}">—</span><span class="u">%</span>`
+  + `<span class="gn" id="c-gn${i}" hidden><span class="gnm" id="c-gnm${i}"></span><span class="ord" id="c-gord${i}" hidden></span><span class="mtag" id="c-gtag${i}" hidden>MANTA</span></span></div>`
+  + `<div class="facts"><span class="tpill" id="c-gput${i}">—</span><span>VRAM <b id="c-vram${i}">—</b>/<span id="c-vramtot${i}">—</span></span><span><b id="c-gpuw${i}">—</b> W</span><span id="c-fpsw${i}" hidden>FPS <b id="c-fps${i}">—</b></span></div>`
+  + `<div class="meter"><i id="mt-gpu${i}" style="width:0"></i></div></div>`
+  + `<svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-gpu${i}-f" class="fA" stroke="none"></path><polyline id="sp-gpu${i}" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg></div>`;
+let gpuRowSig = null;
+function buildGpuRows(G) {
+  const sig = JSON.stringify([G.list.map(g => [g.id, g.name]), G.multi]);
+  if (sig === gpuRowSig) return false;
+  gpuRowSig = sig;
+  document.querySelectorAll('#view-compact .gpurow').forEach(r => r.remove());
+  el('c-memrow').insertAdjacentHTML('beforebegin', G.list.map((g, i) => gpuRowHtml(i)).join(''));
+  G.list.forEach((g, i) => {
+    // the name ellipsises, its "#n" beside it does not (gpuLabels)
+    set('c-gnm' + i, G.head[i]);
+    set('c-gord' + i, G.ord[i]);
+    el('c-gord' + i).hidden = !G.ord[i];
+    const gn = el('c-gn' + i);
+    gn.hidden = !G.multi;
+    gn.title = g.name || '';
+  });
+  buildGpuPick(G);
+  return true;
+}
+
+// Settings > MANTA LINK > GPU. A vertical list, not a segmented row: GPU
+// names do not fit side by side in the ~300px the settings values get.
+let gpuPick = null;      // settings.mantaGpu as this panel last knew it
+let gpuPickAt = 0;       // a click the host has not reflected in a sample yet
+const gpuMeta = g => (g.integrated ? 'INTEGRATED'
+  : g.vramTotal != null ? gbT(g.vramTotal) + ' GB' : '');
+function buildGpuPick(G) {
+  const box = el('gpu-pick');
+  if (!box) return;
+  // AUTO names the first GPU, "#1" included when it has a twin
+  box.innerHTML = `<button data-gi="-1" aria-pressed="false" title="${esc(G.list[0].name)}"><span class="gpn">`
+    + labHtml('gpt', 'AUTO · ' + esc(G.head[0]), esc(G.ord[0])) + '</span><span class="gpm">FIRST GPU</span></button>'
+    + G.list.map((g, i) => `<button data-gi="${i}" aria-pressed="false" title="${esc(g.name)}"><span class="gpn">${labHtml('gpt', esc(G.head[i]), esc(G.ord[i]))}</span><span class="gpm">${gpuMeta(g)}</span></button>`).join('');
+  box.querySelectorAll('button').forEach(b => b.onclick = () => pickGpu(+b.dataset.gi));
+}
+// The contract's resolution (steps 1-4), run here only to show a click at
+// once; the host's own answer, gpuSel, takes over with the next sample.
+// -1 = AUTO, i = that GPU, null = the saved one is not present.
+function resolvePick(p, list) {
+  // Read the way every host reads the setting: a choice needs a non-empty
+  // id or name, so a hand-edited {} or {id:'', name:''} is AUTO, not missing.
+  const id = p && typeof p.id === 'string' && p.id ? p.id : null;
+  const name = p && typeof p.name === 'string' && p.name ? p.name : null;
+  if (id === null && name === null) return -1;
+  const byId = id !== null ? list.findIndex(g => g.id === id && (name === null || g.name === name)) : -1;
+  if (byId >= 0) return byId;
+  const byName = name === null ? [] : list.map((g, i) => (g.name === name ? i : -1)).filter(i => i >= 0);
+  return byName.length === 1 ? byName[0] : null;
+}
+function pickGpu(gi) {
+  if (!GV) return;
+  const g = GV.list[gi];
+  gpuPick = gi < 0 || !g ? null : { id: g.id, name: g.name };
+  gpuPickAt = Date.now();
+  renderGpuPick();
+  window.monitor.set('mantaGpu', gpuPick);
+}
+function renderGpuPick() {
+  const G = GV, row = el('gpu-pick-row'), miss = el('gpu-pick-miss');
+  if (!G || !row) return;
+  // Nothing to choose on one GPU - unless a saved choice is missing: with the
+  // other card gone for good, AUTO is the only way back from that note short
+  // of editing settings.json. Picking AUTO hides the row again.
+  const show = G.multi || (G.count === 1 && G.missing);
+  let moved = row.hidden === show;
+  hide(row, !show);
+  const local = resolvePick(gpuPick, G.list);
+  const live = !G.hasSel ? local : G.auto ? -1 : G.missing ? null : G.index;
+  // Polls are up to 2 s apart and the host applies a choice on the next one,
+  // so the sample after a click can still show the old GPU. Hold the click
+  // until the host agrees, or long enough that it evidently will not.
+  if (gpuPickAt && (live === local || Date.now() - gpuPickAt > 4000)) gpuPickAt = 0;
+  const on = gpuPickAt ? local : live;
+  document.querySelectorAll('#gpu-pick button').forEach(b =>
+    attr(b, 'aria-pressed', String(+b.dataset.gi === on)));
+  // The hints follow every sample, not just a rebuild: a runtime-suspended
+  // dGPU (Linux blanks all its fields) only learns its VRAM size on waking,
+  // and that alone does not rebuild the picker. Index 0 is AUTO's own hint.
+  el('gpu-pick').querySelectorAll('.gpm').forEach((e, j) => {
+    const g = j && G.list[j - 1];
+    if (g) txt(e, gpuMeta(g));
+  });
+  // Whenever a saved choice is not honoured and some GPU is sent instead. The
+  // usual way a saved GPU goes missing is a two-GPU machine losing one (eGPU
+  // unplugged, driver reset), which leaves one GPU: that is the case the
+  // picker above stays up for. Hidden while a click waits for the host.
+  const lost = G.count > 0 && G.missing && !gpuPickAt;
+  if (miss.hidden === lost) moved = true;
+  hide(miss, !lost);
+  if (lost) set('gpu-pick-miss-t', 'SAVED GPU NOT FOUND · SENDING ' + G.short[0]);
+  if (moved) reportHeight();
+}
 
 let hwSig = '';
 // Collapsed sections persist per install. Renderer-local on purpose: it is a
@@ -110,9 +361,15 @@ const collapsed = new Set((() => {
 const saveCollapsed = () => {
   try { localStorage.setItem('mm.collapsed', JSON.stringify([...collapsed])); } catch (e) {}
 };
+// The GPU list is part of the layout: a GPU appearing, vanishing or being
+// renamed rebuilds the view, and so does a new choice of which one is sent,
+// because the FPS rows and the MANTA tag move with it.
 function hardwareSig(s) {
-  return JSON.stringify([s.host.cpuName, s.host.gpuName, s.host.memLine, s.host.threadCount,
-    s.gpu.vramTotal, s.disks.map(d => [d.name, d.capGB]), s.net.map(n => n.name),
+  return JSON.stringify([s.host.cpuName, s.host.memLine, s.host.threadCount,
+    GV.list.map(g => [g.id, g.name, g.vramTotal]), GV.index,
+    // an interface's state picks its markup (traces when up, "DOWN · IDLE"
+    // otherwise), so a cable plugged in or pulled has to rebuild it too
+    s.disks.map(d => [d.name, d.capGB]), s.net.map(n => [n.name, n.state || null]),
     (s.fans || []).length, !!s.battery, !!(s.power && s.power.system !== null),
     s.cpu.eClock != null]);
 }
@@ -126,9 +383,16 @@ function powerSec(s) {
   const rows = drGrid(
     hasSys ? dr('SYSTEM TOTAL', 'psys', 'psys') : '',
     dr('CPU PACKAGE', 'pcpu', 'cpuw'),
-    dr('GPU', 'pgpu', 'gpuw'),
+    // the sent GPU, as everywhere a single GPU figure is shown, by the label
+    // its own section and compact row carry (a nameless one is just GPU n)
+    dr(!GV.multi ? 'GPU' : (GV.named[GV.index] ? 'GPU · ' : '') + esc(GV.head[GV.index]),
+      'pgpu', 'gpuw', GV.multi ? esc(GV.ord[GV.index]) : ''),
     ...fans.map((f, i) => dr(esc(f.name.toUpperCase()), `fan${i}`, `fan${i}`)))
-    + (fans.length ? '' : '<div class="pad snote">FANLESS — PASSIVELY COOLED</div>');
+    // An SMC with no fans is a fanless Mac. A Linux hwmon tree with none only
+    // means no fan sensor is exposed, which is common on boxes that have fans.
+    + (fans.length ? '' : platform === 'darwin'
+      ? '<div class="pad snote">FANLESS — PASSIVELY COOLED</div>'
+      : '<div class="pad snote">NO FAN SENSORS REPORTED</div>');
   return sec('pwr', 'POWER & COOLING', 'psys', rows);
 }
 
@@ -149,7 +413,7 @@ function buildFull(s) {
   const gb = v => v === null ? '—' : (v >= 1000 ? (v / 1000).toFixed(1) + ' TB' : Math.round(v) + ' GB');
   const drives = s.disks.map((d, i) => {
     const usedTxt = d.usedPct !== null && d.capGB !== null
-      ? `${(d.capGB * d.usedPct / 100 / 1000).toFixed(1)} / ${(d.capGB / 1000).toFixed(1)} TB · ${Math.round(d.usedPct)}%`
+      ? `${capTxt(d.capGB, d.usedPct, ' / ')} · ${Math.round(d.usedPct)}%`
       : d.capGB !== null ? gb(d.capGB) : '—';
     return `<div class="drive"><div class="top"><span class="nm">${up(d.name)}</span><span class="cap">${usedTxt}</span></div>
       <div class="b"><i data-bar="d${i}used"></i></div>
@@ -181,20 +445,31 @@ function buildFull(s) {
                dr(s.cpu.eClock != null ? 'P-CORE CLOCK' : 'CORE CLOCK', 'cpuc', 'cpuc'),
                s.cpu.eClock != null ? dr('E-CORE CLOCK', 'cpue', 'cpue') : ''))
 
-    + sec('gpu', 'GPU' + (s.host.gpuName ? ' · ' + up(s.host.gpuName) : ''), 'gpu',
-      `<div class="hero"><div><span class="hn" data-v="gpuN">—</span><span class="hu">CORE %</span></div>
-        <div class="htr">${traceSvg('f-gpu', 40, 120)}</div>
-        ${ringSvg('r-gput', 'CORE')}${ringSvg('r-gpuhs', 'HOT')}</div>`
-      + `<div class="pad"><div class="wt" style="display:flex;justify-content:space-between;margin-bottom:5px"><span style="font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint)">VRAM</span><span style="font-family:var(--fm);font-size:8.5px;font-weight:700" data-v="vramL">—</span></div>
-        <div class="stack"><i data-bar="vram" style="background:var(--acc)"></i></div></div>`
-      + drGrid(dr('BOARD POWER', 'gpuw', 'gpuw'), dr('CORE CLOCK', 'gpuc', 'gpuc'),
-               dr(platform === 'darwin' ? 'FPS · DISPLAY' : 'FPS', 'fps', 'fps'),
-               dr('1% LOW', 'fpslow'))
-      + (platform === 'darwin' ? drw('FOREGROUND APP', 'fgapp') : '')
-      + (platform === 'darwin'
-          ? '<div class="pad snote">FULLSCREEN APPS DRIVE THE COMPOSITOR ALONE, SO THIS IS THEIR FRAME RATE. '
-            + 'WINDOWED, IT IS THE WHOLE DISPLAY — MACOS EXPOSES NO PER-APP COUNTER.</div>'
-          : ''))
+    // One section per GPU, keyed g0, g1... The first keeps the section id
+    // 'gpu' so a collapse saved before there was a list still applies. FPS is
+    // system-wide and shown once, in the section of the GPU the pad receives.
+    // With 2+ GPUs the title names the card the way the compact row and the
+    // picker do: identical cards get their #1/#2, a nameless one is GPU n.
+    + GV.list.map((g, i) => {
+      const k = 'g' + i, sent = i === GV.index;
+      const title = !GV.multi ? 'GPU' + (GV.named[i] ? ' · ' + up(g.name) : '')
+        : GV.named[i] ? 'GPU · ' + up(g.name) : 'GPU ' + (i + 1);
+      return sec(i ? 'gpu' + i : 'gpu', title, k,
+        `<div class="hero"><div><span class="hn" data-v="${k}N">—</span><span class="hu">CORE %</span></div>
+          <div class="htr">${traceSvg('f-' + k, 40, 120)}</div>
+          ${ringSvg(`r-${k}t`, 'CORE')}${ringSvg(`r-${k}hs`, 'HOT')}</div>`
+        + `<div class="pad"><div class="wt" style="display:flex;justify-content:space-between;margin-bottom:5px"><span style="font-family:var(--fm);font-size:7.5px;letter-spacing:.7px;color:var(--faint)">VRAM</span><span style="font-family:var(--fm);font-size:8.5px;font-weight:700" data-v="${k}vramL">—</span></div>
+          <div class="stack"><i data-bar="${k}vram" style="background:var(--acc)"></i></div></div>`
+        + drGrid(dr('BOARD POWER', k + 'w', k + 'w'), dr('CORE CLOCK', k + 'c', k + 'c'),
+                 sent ? dr(platform === 'darwin' ? 'FPS · DISPLAY' : 'FPS', 'fps', 'fps') : '',
+                 sent ? dr('1% LOW', 'fpslow') : '')
+        + (sent && platform === 'darwin' ? drw('FOREGROUND APP', 'fgapp') : '')
+        + (sent && platform === 'darwin'
+            ? '<div class="pad snote">FULLSCREEN APPS DRIVE THE COMPOSITOR ALONE, SO THIS IS THEIR FRAME RATE. '
+              + 'WINDOWED, IT IS THE WHOLE DISPLAY — MACOS EXPOSES NO PER-APP COUNTER.</div>'
+            : ''),
+        GV.multi && sent, GV.multi ? GV.ord[i] : '');
+    }).join('')
 
     + sec('mem', 'MEMORY' + (s.host.memLine ? ' · ' + up(s.host.memLine) : ''), 'mem',
       `<div class="hero"><div><span class="hn" data-v="memN">—</span><span class="hu">GB USED</span></div>
@@ -231,7 +506,7 @@ function countSensors(s) {
   const add = v => { if (v !== null && v !== undefined) n++; };
   [s.cpu.load, s.cpu.temp, s.cpu.power, s.cpu.clock].forEach(add);
   if (s.cpu.threads.length) n++;
-  [s.gpu.load, s.gpu.temp, s.gpu.hotspot, s.gpu.power, s.gpu.clock, s.gpu.vramUsed].forEach(add);
+  GV.list.forEach(g => [g.load, g.temp, g.hotspot, g.power, g.clock, g.vramUsed].forEach(add));
   if (s.fps) n++;
   [s.mem.used, s.mem.cached, s.mem.swapUsed].forEach(add);
   s.disks.forEach(d => [d.temp, d.read, d.write, d.usedPct].forEach(add));
@@ -247,15 +522,29 @@ const fmtUp = sec => {
 let busiest = 0;
 function ingest(s) {
   S = s;
-  if (hardwareSig(s) !== hwSig) { hwSig = hardwareSig(s); buildFull(s); }
+  GV = gpuView(s);
+  // Either rebuild can change the panel's height: a GPU row coming or going,
+  // and in the full view a drive or interface appearing, or a new sent GPU
+  // moving the FPS rows into or out of a collapsed section. The Windows admin
+  // banner happens to re-report every sample; Linux and macOS have no banner,
+  // so without this their window kept the old height. reportHeight() reports
+  // only a height that changed, so a rebuild that moved nothing costs nothing.
+  let rebuilt = false;
+  if (hardwareSig(s) !== hwSig) { hwSig = hardwareSig(s); buildFull(s); rebuilt = true; }
+  if (buildGpuRows(GV)) rebuilt = true;
+  if (rebuilt) reportHeight();
   renderSensorAccess();
+  renderLink();
   // busiest drive for the compact row (sticky-ish: only jump when clearly busier)
   let bi = busiest, best = -1;
   s.disks.forEach((d, i) => { const t = (d.read || 0) + (d.write || 0); if (t > best) { best = t; bi = i; } });
   busiest = Math.min(bi, Math.max(0, s.disks.length - 1));
   const bd = s.disks[busiest];
 
-  hist('cpu', s.cpu.load); hist('gpu', s.gpu.load); hist('mem', s.mem.used);
+  // H.gpu stays the sent GPU, like every other single-GPU figure; each GPU
+  // also keeps its own trace for its row and section.
+  hist('cpu', s.cpu.load); hist('gpu', s.gpu && s.gpu.load); hist('mem', s.mem.used);
+  GV.list.forEach((g, i) => hist(gk(g, i), g.load));
   if (s.battery) hist('bat', s.battery.pct);
   hist('disk', bd ? (bd.read || 0) + (bd.write || 0) : null);
   s.disks.forEach((d, i) => { hist(`d${i}r`, d.read); hist(`d${i}w`, d.write); });
@@ -276,51 +565,54 @@ function render() {
   // ── compact ──
   set('c-cpu', f0(s.cpu.load)); set('c-cpuw', watt(s.cpu.power)); set('c-cpuc', f1(s.cpu.clock));
   tpill('c-cput', s.cpu.temp, ...tlim('cpu'));
-  el('mt-cpu').style.width = (s.cpu.load || 0) + '%';
+  sty(el('mt-cpu'), 'width', (s.cpu.load || 0) + '%');
 
-  set('c-gpu', f0(s.gpu.load)); set('c-gpuw', watt(s.gpu.power));
-  set('c-vram', f1(s.gpu.vramUsed)); set('c-vramtot', s.gpu.vramTotal === null ? '—' : Math.round(s.gpu.vramTotal));
-  tpill('c-gput', s.gpu.temp, ...tlim('gpu'));
-  el('mt-gpu').style.width = (s.gpu.load || 0) + '%';
-  el('c-fpsw').hidden = !s.fps;
-  if (s.fps) set('c-fps', s.fps.value >= 255 ? '255+' : f0(s.fps.value));
+  const G = GV;
+  G.list.forEach((g, i) => {
+    set('c-gpu' + i, f0(g.load)); set('c-gpuw' + i, watt(g.power));
+    set('c-vram' + i, f1(g.vramUsed)); set('c-vramtot' + i, gbT(g.vramTotal));
+    tpill('c-gput' + i, g.temp, ...tlim('gpu'));
+    sty(el('mt-gpu' + i), 'width', (g.load || 0) + '%');
+    // FPS is system-wide: shown once, on the row whose GPU the pad shows
+    const sent = i === G.index;
+    hide(el('c-fpsw' + i), !s.fps || !sent);
+    if (s.fps && sent) set('c-fps' + i, s.fps.value >= 255 ? '255+' : f0(s.fps.value));
+    hide(el('c-gtag' + i), !(G.multi && sent));
+    area(el(`sp-gpu${i}-f`), el(`sp-gpu${i}`), H[gk(g, i)], 96, 34, [0, 100]);
+  });
+  renderGpuPick();
 
   const mt = s.mem.total;
   set('c-mem', f1(s.mem.used)); set('c-memtot', f0(mt));
   set('c-memp', mt ? f0(s.mem.used / mt * 100) : '—');
   set('c-cache', f1(s.mem.cached)); set('c-swap', f1(s.mem.swapUsed));
-  el('mt-mem').style.width = (mt ? s.mem.used / mt * 100 : 0) + '%';
-  el('mt-cache').style.left = (mt ? s.mem.used / mt * 100 : 0) + '%';
-  el('mt-cache').style.width = (mt && s.mem.cached ? s.mem.cached / mt * 100 : 0) + '%';
+  sty(el('mt-mem'), 'width', (mt ? s.mem.used / mt * 100 : 0) + '%');
+  sty(el('mt-cache'), 'left', (mt ? s.mem.used / mt * 100 : 0) + '%');
+  sty(el('mt-cache'), 'width', (mt && s.mem.cached ? s.mem.cached / mt * 100 : 0) + '%');
 
   const bd = s.disks[busiest];
-  el('c-disklab').innerHTML = 'DISK<br>' + (s.disks.length ? 'DRIVE ' + busiest : '—');
+  set('c-diskdrv', s.disks.length ? 'DRIVE ' + busiest : '—');
   set('c-disk', bd ? f0((bd.read || 0) + (bd.write || 0)) : '—');
   tpill('c-diskt', bd ? bd.temp : null, 60, 70);
-  set('c-diskcap', bd && bd.capGB !== null && bd.usedPct !== null
-    ? `${(bd.capGB * bd.usedPct / 100 / 1000).toFixed(1)}/${(bd.capGB / 1000).toFixed(1)} TB` : '—');
-  const sm = el('c-smart');
-  if (bd && bd.smart === 'OK') { sm.textContent = 'SMART OK'; sm.className = 'tagok'; }
-  else if (bd && bd.smart) { sm.textContent = 'SMART ' + bd.smart.toUpperCase(); sm.className = 'tagerr'; sm.style.color = 'var(--err)'; }
-  else { sm.textContent = 'SMART —'; sm.className = 'tagdim'; }
-  el('mt-disk').style.width = bd ? Math.min(100, ((bd.read || 0) + (bd.write || 0)) / 3400 * 100) + '%' : '0';
+  set('c-diskcap', bd && bd.capGB !== null && bd.usedPct !== null ? capTxt(bd.capGB, bd.usedPct, '/') : '—');
+  smartTag(el('c-smart'), bd);
+  sty(el('mt-disk'), 'width', bd ? Math.min(100, ((bd.read || 0) + (bd.write || 0)) / 3400 * 100) + '%' : '0');
 
   const an = s.net[0];
-  el('c-netlab').innerHTML = 'NET<br>' + (an ? an.name.toUpperCase().slice(0, 7) : '—');
+  set('c-netif', an ? an.name.toUpperCase().slice(0, 7) : '—');
   set('c-dn', an ? fmtRate(an.down).replace(/ (K|M)B\/S$/, '') : '—');
   set('c-dnu', an ? (an.down < 1 ? 'KB/S DOWN' : 'MB/S DOWN') : 'DOWN');
   set('c-up', an ? fmtRate(an.up) : '—');
   const linkMBs = an && an.speedMbit ? an.speedMbit / 8 : null;
   set('c-link', an && linkMBs
     ? `${an.speedMbit >= 950 ? (Math.round(an.speedMbit / 100) / 10) + ' GBIT' : Math.round(an.speedMbit) + ' MBIT'} LINK · ${f0((an.down || 0) / linkMBs * 100)}%` : '—');
-  el('mt-net').style.width = an && linkMBs ? Math.min(100, (an.down || 0) / linkMBs * 100) + '%' : '0';
+  sty(el('mt-net'), 'width', an && linkMBs ? Math.min(100, (an.down || 0) / linkMBs * 100) + '%' : '0');
 
-  const w = el('c-threads');
   const thr = s.cpu.threads;
-  if (w.children.length !== thr.length) w.innerHTML = thr.map(() => '<i></i>').join('');
-  thr.forEach((v, i) => { const b = w.children[i]; b.style.height = Math.max(2, v / 100 * 34) + 'px'; b.className = v > 70 ? 'hot' : ''; });
+  // the compact wall's column is a fixed 96 px (.row's third track); read
+  // while the compact view is hidden, clientWidth is 0
+  drawWall(el('c-threads'), thr, 96);
 
-  area(el('sp-gpu-f'), el('sp-gpu'), H.gpu, 96, 34, [0, 100]);
   area(el('sp-mem-f'), el('sp-mem'), H.mem, 96, 34, [0, mt || 1]);
   area(el('sp-disk-f'), el('sp-disk'), H.disk, 96, 34, [0, 3400]);
   const ncap = Math.max(8, Math.max(...(H.dn || [0]), ...(H.up || [0])) * 1.12);
@@ -329,7 +621,6 @@ function render() {
 
   // ── full ──
   if (el('view-full').hidden) return;
-  const vt = s.gpu.vramTotal;
   const V = {
     cpu: f0(s.cpu.load) + ' %', cpuN: f0(s.cpu.load),
     cput: s.cpu.temp === null ? '—' : f0(s.cpu.temp) + ' °C',
@@ -337,10 +628,6 @@ function render() {
     cpuc: s.cpu.clock === null ? '—' : f1(s.cpu.clock) + ' GHz',
     cpue: s.cpu.eClock === null || s.cpu.eClock === undefined ? '—' : f1(s.cpu.eClock) + ' GHz',
     thrmax: thr.length ? 'PEAK ' + Math.max(...thr) + ' %' : '—',
-    gpu: f0(s.gpu.load) + ' %', gpuN: f0(s.gpu.load),
-    gpuw: s.gpu.power === null ? '—' : watt(s.gpu.power) + ' W',
-    gpuc: s.gpu.clock === null ? '—' : f1(s.gpu.clock) + ' GHz',
-    vramL: s.gpu.vramUsed === null ? '—' : `${f1(s.gpu.vramUsed)} / ${vt === null ? '—' : Math.round(vt)} GB`,
     fps: s.fps ? (s.fps.value >= 255 ? '255+' : f0(s.fps.value)) : '—',
     fgapp: s.fps && s.fps.app
       ? esc(s.fps.app.toUpperCase()) + (s.fps.fullscreen ? ' · FULLSCREEN' : ' · WINDOWED')
@@ -353,6 +640,13 @@ function render() {
     disk: bd ? f0((bd.read || 0) + (bd.write || 0)) + ' MB/S' : '—',
     net: an ? fmtRate(an.down) : '—',
   };
+  G.list.forEach((g, i) => {
+    const k = 'g' + i;
+    V[k] = f0(g.load) + ' %'; V[k + 'N'] = f0(g.load);
+    V[k + 'w'] = g.power == null ? '—' : watt(g.power) + ' W';
+    V[k + 'c'] = g.clock == null ? '—' : f1(g.clock) + ' GHz';
+    V[k + 'vramL'] = g.vramUsed == null ? '—' : `${f1(g.vramUsed)} / ${gbT(g.vramTotal)} GB`;
+  });
   if (s.power) {
     V.psys = s.power.system === null || s.power.system === undefined ? '—' : f1(s.power.system) + ' W';
     V.pcpu = s.power.cpu === null || s.power.cpu === undefined ? '—' : f1(s.power.cpu) + ' W';
@@ -377,18 +671,17 @@ function render() {
   s.net.forEach((nn, i) => {
     V[`n${i}d`] = fmtRate(nn.down); V[`n${i}u`] = fmtRate(nn.up);
   });
-  document.querySelectorAll('#view-full [data-v]').forEach(e => { const v = V[e.dataset.v]; if (v !== undefined) e.textContent = v; });
-  document.querySelectorAll('#view-full [data-s]').forEach(e => { const v = V[e.dataset.s]; if (v !== undefined) e.textContent = v; });
+  document.querySelectorAll('#view-full [data-v]').forEach(e => { const v = V[e.dataset.v]; if (v !== undefined) txt(e, v); });
+  document.querySelectorAll('#view-full [data-s]').forEach(e => { const v = V[e.dataset.s]; if (v !== undefined) txt(e, v); });
 
   const BAR = {
     cput: (s.cpu.temp || 0) / 100,
     cpuw: (s.cpu.power || 0) / cap('cpuw', s.cpu.power, 150),
     cpuc: (s.cpu.clock || 0) / cap('cpuc', s.cpu.clock, 5),
     cpue: (s.cpu.eClock || 0) / cap('cpue', s.cpu.eClock, 5),
-    gpuw: (s.gpu.power || 0) / cap('gpuw', s.gpu.power, 250),
-    gpuc: (s.gpu.clock || 0) / cap('gpuc', s.gpu.clock, 2.6),
+    // the sent GPU, for the single GPU row under POWER & COOLING
+    gpuw: s.gpu ? (s.gpu.power || 0) / cap('gpuw', s.gpu.power, 250) : 0,
     fps: s.fps ? (s.fps.value || 0) / cap('fps', s.fps.value, 60) : 0,
-    vram: vt ? (s.gpu.vramUsed || 0) / vt : 0,
     mem: mt ? (s.mem.used || 0) / mt : 0,
     cache: mt && s.mem.cached ? s.mem.cached / mt : 0,
     swap: s.mem.swapTotal ? (s.mem.swapUsed || 0) / s.mem.swapTotal : 0,
@@ -397,32 +690,32 @@ function render() {
     bath: b ? (b.health || 0) / 100 : 0,
     batt: b ? (b.temp || 0) / 60 : 0,
   };
+  G.list.forEach((g, i) => {
+    const k = 'g' + i;
+    BAR[k + 'w'] = (g.power || 0) / cap(k + 'w', g.power, 250);
+    BAR[k + 'c'] = (g.clock || 0) / cap(k + 'c', g.clock, 2.6);
+    BAR[k + 'vram'] = g.vramTotal ? (g.vramUsed || 0) / g.vramTotal : 0;
+  });
   (s.fans || []).forEach((f, i) => { BAR[`fan${i}`] = (f.rpm || 0) / cap(`fan${i}`, f.rpm, 6000); });
   s.disks.forEach((d, i) => { BAR[`d${i}used`] = (d.usedPct || 0) / 100; });
-  document.querySelectorAll('#view-full [data-bar]').forEach(e => { const f = BAR[e.dataset.bar]; if (f !== undefined) e.style.width = (Math.max(0, Math.min(1, f)) * 100) + '%'; });
+  document.querySelectorAll('#view-full [data-bar]').forEach(e => { const f = BAR[e.dataset.bar]; if (f !== undefined) sty(e, 'width', (Math.max(0, Math.min(1, f)) * 100) + '%'); });
 
   setRing('r-cput', s.cpu.temp === null ? 0 : (s.cpu.temp - 30) / 70, tempCol(s.cpu.temp, ...tlim('cpu')), s.cpu.temp === null ? '—' : f0(s.cpu.temp) + '°');
   setRing('r-cpuw', BAR.cpuw, 'var(--acc)', watt(s.cpu.power));
-  setRing('r-gput', s.gpu.temp === null ? 0 : (s.gpu.temp - 30) / 70, tempCol(s.gpu.temp, ...tlim('gpu')), s.gpu.temp === null ? '—' : f0(s.gpu.temp) + '°');
-  setRing('r-gpuhs', s.gpu.hotspot === null ? 0 : (s.gpu.hotspot - 30) / 70, tempCol(s.gpu.hotspot, ...tlim('hot')), s.gpu.hotspot === null ? '—' : f0(s.gpu.hotspot) + '°');
+  G.list.forEach((g, i) => {
+    setRing(`r-g${i}t`, g.temp == null ? 0 : (g.temp - 30) / 70, tempCol(g.temp, ...tlim('gpu')), g.temp == null ? '—' : f0(g.temp) + '°');
+    setRing(`r-g${i}hs`, g.hotspot == null ? 0 : (g.hotspot - 30) / 70, tempCol(g.hotspot, ...tlim('hot')), g.hotspot == null ? '—' : f0(g.hotspot) + '°');
+  });
   if (b) setRing('r-bath', BAR.bath, b.health !== null && b.health < 80 ? 'var(--warn)' : 'var(--acc)',
                  b.health === null ? '—' : f0(b.health) + '%');
   setRing('r-memp', BAR.mem, 'var(--acc)', mt ? f0(s.mem.used / mt * 100) + '%' : '—');
   s.disks.forEach((d, i) => tpill(`d${i}t`, d.temp, 60, 70));
-  document.querySelectorAll('#view-full [data-smart]').forEach(e => {
-    const d = s.disks[+e.dataset.smart];
-    if (d && d.smart === 'OK') { e.textContent = 'SMART OK'; e.className = 'tagok'; }
-    else if (d && d.smart) { e.textContent = 'SMART ' + d.smart.toUpperCase(); e.style.color = 'var(--err)'; }
-    else { e.textContent = 'SMART —'; e.className = 'tagdim'; }
-  });
+  document.querySelectorAll('#view-full [data-smart]').forEach(e => smartTag(e, s.disks[+e.dataset.smart]));
 
   const fw = el('f-wall');
-  if (fw) {
-    if (fw.children.length !== thr.length) fw.innerHTML = thr.map(() => '<i></i>').join('');
-    thr.forEach((v, i) => { const b = fw.children[i]; b.style.height = Math.max(2, v / 100 * 34) + 'px'; b.className = v > 70 ? 'hot' : ''; });
-  }
+  if (fw) drawWall(fw, thr, fw.clientWidth || 362);
   area(el('f-cpu-f'), el('f-cpu-l'), H.cpu, 120, 40, [0, 100]);
-  area(el('f-gpu-f'), el('f-gpu-l'), H.gpu, 120, 40, [0, 100]);
+  G.list.forEach((g, i) => area(el(`f-g${i}-f`), el(`f-g${i}-l`), H[gk(g, i)], 120, 40, [0, 100]));
   area(el('f-mem-f'), el('f-mem-l'), H.mem, 120, 40, [0, mt || 1]);
   if (s.battery) area(el('f-bat-f'), el('f-bat-l'), H.bat, 120, 40, [0, 100]);
   s.disks.forEach((d, i) => {
@@ -466,21 +759,55 @@ el('m-full').onclick = () => setMode('full');
 // ── footer switch / link status ──────────────────────────────────────────────
 const sw = el('sw-manta');
 function renderLink() {
-  sw.setAttribute('aria-pressed', String(linkSt.armed));
+  attr(sw, 'aria-pressed', String(linkSt.armed));
   const n = linkSt.count || 0;
-  set('sw-note', !linkSt.armed
-    ? 'OFF · PAD DASHBOARD SHOWS ITS OWN TELEMETRY'
+  // With 2+ GPUs "GPU" alone is ambiguous: name the one the pad is getting.
+  const gi = GV && GV.multi ? GV.index : -1;
+  const head = gi >= 0 ? GV.head[gi] : null, ord = gi >= 0 ? GV.ord[gi] : '';
+  // Why the pad cannot be written to, when the host knows: Linux reports a
+  // pad it lacks permission for (no udev rule) even while sending is off, and
+  // Windows a failed open or write. Left in the host's case - it names device
+  // paths and a command to run, which upper case would make wrong to type.
+  const err = typeof linkSt.error === 'string' ? linkSt.error.trim() : '';
+  // [lead, keep]: the footer clips to one line, at its end. With twins the
+  // "#n" is all that tells them apart, so the note splits after the GPU's
+  // name: the name ellipsises, its "#n" and whatever follows always show.
+  const [lead, keep] = !linkSt.armed
+    ? ['OFF · PAD DASHBOARD SHOWS ITS OWN TELEMETRY', '']
     : linkSt.connected
-      ? (n > 1 ? `ON · STREAMING TO ${n} PADS AT 1 HZ` : 'ON · CPU · GPU · TEMP STREAMING AT 1 HZ')
-      : 'ON · NO DEVICE — CONNECT MANTA BY USB (WIRED MODE)');
+      ? (n > 1 ? [`ON · STREAMING TO ${n} PADS AT 1 HZ${head ? ' · ' + head : ''}`, ord]
+        : ord ? [`ON · CPU · ${head}`, `${ord} · TEMP STREAMING AT 1 HZ`]
+          : [`ON · CPU · ${head || 'GPU'} · TEMP STREAMING AT 1 HZ`, ''])
+      : [err ? 'ON · ' + err : 'ON · NO DEVICE — CONNECT MANTA BY USB (WIRED MODE)', ''];
+  const note = keep ? lead + ' ' + keep : lead;
+  const ne = el('sw-note'), nk = JSON.stringify([lead, keep]);
+  if (ne.dataset.k !== nk) {
+    ne.dataset.k = nk;
+    ne.classList.toggle('split', !!keep);
+    if (keep) ne.innerHTML = labHtml('nt', esc(lead), esc(keep));
+    else ne.textContent = note;
+    ne.title = note;                    // the whole note, for what is clipped
+  }
   // ids: "1A34:0833" per distinct connected device, reported by the host.
   const ids = (linkSt.ids || []).map(id => {
     const [v, p] = id.split(':');
     return `VID ${v} · PID ${p}`;
   }).join(' + ');
-  set('link-dev', linkSt.connected
-    ? `CONNECTED${n > 1 ? ' ×' + n : ''}${ids ? ' · ' + ids : ''}`
-    : 'NOT FOUND · REQUIRES USB WIRED MODE');
+  // With an error a "connected" pad is only one the host can see: Linux counts
+  // a pad it may not open while sending is off, so it is FOUND, not CONNECTED.
+  // The reason wraps here, and a browser breaks lines after a hyphen, which
+  // split Linux's "install.sh --udev" into "--" and "udev": a word joiner
+  // after each hyphen inside a word keeps a flag in one piece.
+  const dev = err
+    ? (linkSt.connected ? `FOUND${ids ? ' · ' + ids : ''} · ` : '') + err.replace(/-(?=\S)/g, '-\u2060')
+    : linkSt.connected
+      ? `CONNECTED${n > 1 ? ' ×' + n : ''}${ids ? ' · ' + ids : ''}`
+      : 'NOT FOUND · REQUIRES USB WIRED MODE';
+  const d = el('link-dev');
+  if (d && d.textContent !== dev) {
+    d.textContent = dev;
+    reportHeight();                     // an error can wrap onto a second line
+  }
 }
 let sensorAccessAt = 0;
 let sensorAccess = null;        // {available, error} pushed from main
@@ -491,12 +818,12 @@ function renderSensorBanner() {
   // and the Deck the same readings come from sources that need no such thing.
   const on = sensorAccess ? sensorAccess.available : (S && S.lhm);
   const waiting = !on && Date.now() - sensorAccessAt < 45000;
-  b.hidden = platform !== 'win32' || !!on || sim;
+  hide(b, platform !== 'win32' || !!on || sim);
   set('sensor-banner-text', waiting
     ? 'WAITING — ACCEPT THE ADMIN PROMPT…'
     : 'CPU TEMP, POWER AND CLOCKS NEED ADMIN');
   const go = el('sensor-banner-go');
-  if (go) go.hidden = waiting;
+  if (go) hide(go, waiting);
   reportHeight();
 }
 const bannerGo = el('sensor-banner-go');
@@ -508,8 +835,9 @@ if (bannerGo) bannerGo.onclick = () => {
 
 function renderSensorAccess() {
   if (platform !== 'win32') {   // elevation is a Windows concern only
-    set('sensor-access', platform === 'darwin' ? 'SMC · NO ADMIN REQUIRED' : 'NOT APPLICABLE');
-    el('sensor-enable').hidden = true;
+    set('sensor-access', platform === 'darwin' ? 'SMC · NO ADMIN REQUIRED'
+      : platform === 'linux' ? 'HWMON / SYSFS · NO ADMIN PROMPT' : 'NOT APPLICABLE');
+    hide(el('sensor-enable'), true);
     return;
   }
   const on = sensorAccess ? sensorAccess.available : (S && S.lhm);
@@ -517,7 +845,7 @@ function renderSensorAccess() {
   set('sensor-access', on ? 'FULL · CPU TEMP & POWER LIVE'
     : waiting ? 'WAITING — ACCEPT THE ADMIN PROMPT…'
       : 'LIMITED — CPU TEMP & POWER SHOW "—"');
-  el('sensor-enable').hidden = !!on || waiting || sim;
+  hide(el('sensor-enable'), !!on || waiting || sim);
   renderSensorBanner();
 }
 el('sensor-enable').onclick = () => {
@@ -546,7 +874,7 @@ function renderMenubar() {
     b.setAttribute('aria-pressed', String(b.dataset.g === MB.graph)));
   const t = el('sw-mbtext');
   if (t) t.setAttribute('aria-pressed', String(!!MB.text));
-  set('mbtext-note', (platform === 'darwin' ? 'NUMBERS · ' : 'TOOLTIP NUMBERS · ') +
+  set('mbtext-note', (platform === 'win32' ? 'TOOLTIP NUMBERS · ' : 'NUMBERS · ') +
                      (MB.text ? 'ON' : 'OFF'));
   const k = el('sw-mbticks');
   if (k) k.setAttribute('aria-pressed', String(!!MB.ticks));
@@ -558,12 +886,24 @@ function renderMenubar() {
 // icon; the Windows notification area has a fixed square and no text at all, so
 // the width claim would be false there and the numbers land in the hover
 // tooltip instead. Reworded here rather than shipping a second settings markup.
-function localizeMenubar() {
-  const mac = platform === 'darwin';
+// Linux is a third object again: an AppIndicator with a fixed icon and a text
+// label, so GRAPH and SCALE (which shape a drawn icon) have nothing to act on
+// and go; SHOW and VALUES pick the label's text. Whether a label is drawn at
+// all is up to the desktop (GNOME's AppIndicator extension does, others may
+// not), so the note promises no more than that. With no tray at all - the
+// host runs as a plain window and says init.tray === false - the whole group
+// would configure an icon nobody sees, and is hidden.
+function localizeMenubar(tray) {
+  const mac = platform === 'darwin', linux = platform === 'linux';
   set('mb-title', mac ? 'MENU BAR' : 'TRAY');
+  el('mb-grp').hidden = tray === false;
+  el('mb-graph-row').hidden = linux;
+  el('mb-ticks-row').hidden = linux;
   set('mb-note', mac
     ? 'LEVELS STAYS A FIXED SQUARE — COLUMNS THIN AS YOU ADD METRICS. BARS AND LINE SHOW HISTORY BUT GROW WIDER.'
-    : 'THE TRAY ICON IS A FIXED SQUARE. LEVELS THINS ITS COLUMNS AS YOU ADD METRICS; BARS AND LINE STACK ONE BAND EACH. NUMBERS GO TO THE HOVER TOOLTIP.');
+    : linux
+      ? 'THE SELECTED METRICS SHOW AS TEXT BESIDE THE TRAY ICON, WHERE YOUR DESKTOP DRAWS INDICATOR TEXT.'
+      : 'THE TRAY ICON IS A FIXED SQUARE. LEVELS THINS ITS COLUMNS AS YOU ADD METRICS; BARS AND LINE STACK ONE BAND EACH. NUMBERS GO TO THE HOVER TOOLTIP.');
 }
 
 function initMenubar(m) {
@@ -599,10 +939,15 @@ swLogin.onclick = () => {
 };
 
 // ── theme (same base + accent model as the pad) ──────────────────────────────
+// The status colours (ok / warn / err) belong to the base too. The pad's teal,
+// amber and red read at 5-11:1 on the dark bases but at 1.3-2.5:1 on WHITE's
+// panel, where the "saved GPU not found" note, the temperature pills and the
+// admin banner all but vanished. WHITE takes darker shades of the same hues:
+// about 5.3:1 on its panel, and still above 4.5:1 inside their own pill tint.
 const BASES = {
-  oceanic: { bg: '#021D48', panel: '#04244F', panelHi: '#062A5A', raised: '#083166', border: '#123E7A', borderHi: '#2A5C9E', text: '#F2F5FA', dim: '#AEC4E0', faint: '#6E90BD', light: false },
-  black: { bg: '#0A0A0A', panel: '#151515', panelHi: '#1F1F1F', raised: '#282828', border: '#2B2B2B', borderHi: '#484848', text: '#F2F2F2', dim: '#8F8F8F', faint: '#575757', light: false },
-  white: { bg: '#F2F1ED', panel: '#E7E6E1', panelHi: '#DDDBD4', raised: '#D2D0C8', border: '#C4C2B9', borderHi: '#9C9A90', text: '#131313', dim: '#5C5B55', faint: '#93918A', light: true },
+  oceanic: { bg: '#021D48', panel: '#04244F', panelHi: '#062A5A', raised: '#083166', border: '#123E7A', borderHi: '#2A5C9E', text: '#F2F5FA', dim: '#AEC4E0', faint: '#6E90BD', ok: '#38D1BA', warn: '#FFC24D', err: '#FF5A5A', light: false },
+  black: { bg: '#0A0A0A', panel: '#151515', panelHi: '#1F1F1F', raised: '#282828', border: '#2B2B2B', borderHi: '#484848', text: '#F2F2F2', dim: '#8F8F8F', faint: '#575757', ok: '#38D1BA', warn: '#FFC24D', err: '#FF5A5A', light: false },
+  white: { bg: '#F2F1ED', panel: '#E7E6E1', panelHi: '#DDDBD4', raised: '#D2D0C8', border: '#C4C2B9', borderHi: '#9C9A90', text: '#131313', dim: '#5C5B55', faint: '#93918A', ok: '#00695A', warn: '#805300', err: '#B0262B', light: true },
 };
 const ACCENTS = [
   { id: 'mono', name: 'MONO', sw: null }, { id: 'lime', name: 'LIME', sw: '#C8F135' },
@@ -610,6 +955,34 @@ const ACCENTS = [
   { id: 'blue', name: 'BLUE', sw: '#3AA0FF' }, { id: 'aqua', name: 'LAGOON', sw: '#34E2C4' },
   { id: 'violet', name: 'VIOLET', sw: '#A78BFF' }];
 const rgbaOf = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+// WCAG 2 relative luminance and contrast ratio of #RRGGBB colours.
+const lumOf = h => { const n = parseInt(h.slice(1), 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((t, v, i) => t + v * [.2126, .7152, .0722][i], 0); };
+const contrastOf = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+// The accent used as TEXT on a light base. The pad's accents are bright
+// colours made for dark grounds: on WHITE's panel lime reads at 1.04:1, aqua
+// 1.31, orange 2.09, red/blue/violet 2.2-2.8, so the full view's ring
+// readings (each GPU's CORE and HOT, CPU PKG and WATT, memory USED) vanished.
+// This keeps the accent's hue and saturation and lowers only its lightness,
+// to the lightest shade that reaches `min` against `bg` - the same move, and
+// the same ~5.3:1, as WHITE's hand-picked ok / warn / err. A colour already
+// readable (MONO's own foreground) comes back unchanged.
+function inkOf(hex, bg, min) {
+  if (contrastOf(hex, bg) >= min) return hex;
+  const n = parseInt(hex.slice(1), 16), [r, g, b] = [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => v / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  const h = !d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const at = L => {   // HSL (h, s, L) back to #RRGGBB; every channel rises with L
+    const c = (1 - Math.abs(2 * L - 1)) * s, x = c * (1 - Math.abs(h % 2 - 1)), m = L - c / 2;
+    return '#' + [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(h) % 6]
+      .map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+  };
+  let lo = 0, hi = l;   // at(0) is black, which always passes on a light ground
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (contrastOf(at(mid), bg) >= min) lo = mid; else hi = mid; }
+  return at(lo);
+}
 let TH = { base: 'oceanic', accent: 'lime' };
 function applyTheme(persist = true) {
   const c = BASES[TH.base] || BASES.oceanic;
@@ -617,12 +990,23 @@ function applyTheme(persist = true) {
   const acc = a.sw || c.text;
   const onAcc = a.sw ? '#0A0A0A' : (c.light ? '#F2F1ED' : '#0A0A0A');
   const r = document.documentElement.style;
-  Object.entries({ bg: c.bg, panel: c.panel, panelHi: c.panelHi, raised: c.raised, border: c.border, borderHi: c.borderHi, text: c.text, dim: c.dim, faint: c.faint })
+  Object.entries({ bg: c.bg, panel: c.panel, panelHi: c.panelHi, raised: c.raised, border: c.border, borderHi: c.borderHi, text: c.text, dim: c.dim, faint: c.faint,
+    ok: c.ok, warn: c.warn, err: c.err })
     .forEach(([k, v]) => r.setProperty('--' + k, v));
   r.setProperty('--acc', acc); r.setProperty('--onAcc', onAcc);
+  // --acc stays the pad's colour for every fill, stroke and pressed control;
+  // --accT is the accent wherever it is the colour of text. The dark bases
+  // keep the accent itself (lime is 11.7:1 on OCEANIC, 14:1 on BLACK).
+  r.setProperty('--accT', c.light ? inkOf(acc, c.panel, 5.3) : acc);
   r.setProperty('--accF', rgbaOf(acc, c.light ? .22 : .17));
   r.setProperty('--accF2', rgbaOf(acc, c.light ? .16 : .12));
+  // the area under the upload trace: a fill, not text, so it keeps the bright teal
   r.setProperty('--okF', rgbaOf('#38D1BA', c.light ? .24 : .2));
+  // pill and banner tints follow their (base-dependent) text colour
+  r.setProperty('--okPillF', rgbaOf(c.ok, c.light ? .1 : .12));
+  r.setProperty('--warnF', rgbaOf(c.warn, c.light ? .1 : .14));
+  r.setProperty('--warnF2', rgbaOf(c.warn, c.light ? .1 : .12));
+  r.setProperty('--errF', rgbaOf(c.err, c.light ? .1 : .16));
   document.querySelectorAll('#bases button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.b === TH.base)));
   document.querySelectorAll('#accents button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === TH.accent)));
   const nm = el('accname'); if (nm) nm.textContent = a.name;
@@ -677,17 +1061,50 @@ function reportHeight() {
     const drop = el('drop');
     const head = drop.querySelector('.head'), foot = drop.querySelector('.foot');
     const view = settingsOpen ? el('view-settings') : el(`view-${mode}`);
-    const h = 9 + head.offsetHeight + view.scrollHeight + foot.offsetHeight + 14;
-    if (Math.abs(h - lastH) > 2) { lastH = h; window.monitor.resize(h); }
+    // Unrounded heights, rounded up once at the end. offsetHeight and
+    // scrollHeight round each part: at 125 % banner, head, view and foot
+    // (29.2 + 51.2 + 863.2 + 42.4) came to 1008 for 1009.0 px of content, and
+    // .pbody showed a scrollbar over a fraction of a pixel that did not
+    // scroll. The view is never height-constrained, so its box is its content.
+    const R = e => e.getBoundingClientRect().height;
+    // The Windows admin banner sits in the card above the head; left out, the
+    // body came up its height short and scrolled.
+    const banner = el('sensor-banner');
+    const bh = banner && !banner.hidden ? R(banner) : 0;
+    // Plus .drop's margins and border as laid out (9 + 12, no border): the
+    // whole window, which the Windows and Linux hosts use as is (.drop's
+    // max-height leaves the same 21). Read rather than written in, so a host
+    // stylesheet that drops the margins (Linux, where the window cannot be
+    // see-through) gets a window the card fills.
+    const cs = getComputedStyle(drop);
+    const edge = ['marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth']
+      .reduce((a, k) => a + (parseFloat(cs[k]) || 0), 0);
+    // Less 0.01, under a layout unit: the rects are single precision, and
+    // their noise (1009.000015) otherwise asked for a pixel the content
+    // does not need.
+    const need = edge + bh + R(head) + R(view) + R(foot) - 0.01;
+    // Hosts size the window in whole device pixels, and Windows rounds: 1009
+    // CSS px at 125 % is 1261 px, 1008.8 CSS. Ask for the first whole CSS px
+    // that still holds the content after that rounding (a half rounded down).
+    const dpr = window.devicePixelRatio || 1;
+    let h = Math.ceil(need);
+    while (Math.ceil(h * dpr - 0.5) < need * dpr) h++;
+    // Any change: a height that grew by a pixel or two and went unreported
+    // left the body that much short, scrolling.
+    if (h !== lastH) { lastH = h; window.monitor.resize(h); }
   });
 }
 
 // ── boot ─────────────────────────────────────────────────────────────────────
+// One placeholder GPU row before any sample, so the compact view opens with
+// the same five rows it always did instead of growing one when data lands.
+buildGpuRows(gpuView({ host: {}, gpu: {} }));
 (async () => {
   buildBench();
   const init = await window.monitor.getInit();
   sim = init.simulated;
   platform = init.platform || 'win32';
+  gpuPick = init.settings.mantaGpu || null;
   TH = { ...TH, ...(init.settings.theme || {}) };
   applyTheme(false);
   document.querySelectorAll('#poll button').forEach(b =>
@@ -695,7 +1112,7 @@ function reportHeight() {
   // Placement arrives with init as well as by event: on startup the host has
   // already decided where the panel sits before this handler exists.
   if (init.placement) applyPlacement(init.placement);
-  localizeMenubar();
+  localizeMenubar(init.tray);
   // The fallback has to match the hosts' own defaults (src/settings.js and
   // win Settings.cs), or a first run with no saved block lights the wrong
   // graph button while the tray draws something else.

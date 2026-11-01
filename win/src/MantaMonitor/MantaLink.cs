@@ -98,6 +98,9 @@ namespace MantaMonitor
             else
             {
                 CloseAll();
+                // Nothing rescans while sending is off, so an old write
+                // failure would otherwise sit under Settings > DEVICE.
+                _lastError = null;
                 Log.Info("manta link disarmed");
             }
             _onStatusChanged?.Invoke();

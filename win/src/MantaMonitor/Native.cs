@@ -18,6 +18,70 @@ namespace MantaMonitor
         /// </summary>
         public static double UptimeSeconds() => GetTickCount64() / 1000.0;
 
+        [DllImport("ntdll.dll")]
+        private static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returnLength);
+
+        private const int SystemPageFileInformation = 18;
+        private const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
+
+        /// <summary>
+        /// Page-file use, in GB (1024^3) summed over every page file: the
+        /// Windows counterpart of swap, and the figure the panel's SWAP row
+        /// shows. False when it cannot be read; with no page file at all it is
+        /// true with 0 of 0, as Linux reports a machine with no swap.
+        ///
+        /// Not LibreHardwareMonitor's "Virtual Memory" node, which this used
+        /// to read. That node is GlobalMemoryStatusEx's ullTotalPageFile /
+        /// ullAvailPageFile - the commit charge and commit limit, RAM plus page
+        /// file - so a 64 GB PC whose page file held 4 GB showed SWAP 92 GB,
+        /// more than its physical memory.
+        ///
+        /// The numbers are Win32_PageFileUsage's CurrentUsage and
+        /// AllocatedBaseSize (what systeminformation's swapused/swaptotal, and
+        /// so the Electron build, reported), read from the same kernel query
+        /// WMI uses, without WMI: one cheap call per poll, no elevation.
+        /// SYSTEM_PAGEFILE_INFORMATION starts NextEntryOffset, TotalSize,
+        /// TotalInUse, PeakUsage - four ULONGs, sizes in pages - on both
+        /// bitnesses; the file name after them is not needed.
+        /// </summary>
+        public static bool PageFileUsage(out double usedGb, out double totalGb)
+        {
+            usedGb = totalGb = 0;
+            int size = 1024;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                IntPtr buf = Marshal.AllocHGlobal(size);
+                try
+                {
+                    int status = NtQuerySystemInformation(SystemPageFileInformation, buf, size, out int got);
+                    if (status == StatusInfoLengthMismatch)
+                    {
+                        size = Math.Max(size * 4, got + 256);
+                        continue;
+                    }
+                    if (status != 0) return false;
+
+                    // got == 0: no page file configured.
+                    long pages = 0, inUse = 0;
+                    int offset = 0;
+                    while (got >= offset + 16)
+                    {
+                        int next = Marshal.ReadInt32(buf, offset);
+                        pages += (uint)Marshal.ReadInt32(buf, offset + 4);
+                        inUse += (uint)Marshal.ReadInt32(buf, offset + 8);
+                        if (next <= 0) break;
+                        offset += next;
+                    }
+                    double page = Environment.SystemPageSize;
+                    totalGb = pages * page / (1024.0 * 1024 * 1024);
+                    usedGb = inUse * page / (1024.0 * 1024 * 1024);
+                    return true;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            return false;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct SYSTEM_POWER_STATUS
         {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Manta Monitor — Downloads</title>
-<meta name="description" content="Manta Monitor streams your PC's telemetry to a Genki Manta controller. Downloads and setup for Windows, macOS and Steam Deck.">
+<meta name="description" content="Manta Monitor streams your PC's telemetry to a Genki Manta controller. Downloads and setup for Windows, macOS, Linux and Steam Deck.">
 <!-- Fonts are served from this site, never from fonts.googleapis.com: that host
      is unreliable from mainland China and would leave the page in a fallback
      face for exactly the visitors this domain serves. -->
@@ -43,7 +43,9 @@
        text-transform:uppercase;margin:0 0 20px}
 
   /* ── download cards ── */
-  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  /* Two by two: four platforms in auto-fit columns left Steam Deck alone on a
+     second row at desktop width. */
+  .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
   .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px}
   .card h3{font-family:var(--fd);font-size:17px;margin:0 0 2px;font-weight:600}
   .card .meta{font-family:var(--fm);font-size:9px;letter-spacing:.8px;color:var(--faint);
@@ -90,6 +92,9 @@
   footer{padding:30px 0 50px;color:var(--faint);font-size:13px}
   footer a{color:var(--dim)}
 
+  @media (max-width:640px){
+    .cards{grid-template-columns:1fr}
+  }
   @media (max-width:560px){
     h1{font-size:24px}
     .copy{padding:12px 14px 46px}
@@ -112,6 +117,10 @@
       Shows what your machine is doing — CPU and GPU load, temperatures, power,
       clocks, memory, storage and network — and streams it to a Genki Manta
       controller over USB. Free, and there is nothing to sign up for.
+    </p>
+    <p class="lede">
+      Every GPU in your machine is shown. The Manta gets one of them: the first
+      on the system, or whichever you pick in Settings.
     </p>
   </div>
 </header>
@@ -140,8 +149,19 @@
         <p>Unzip and drag to Applications. Lives in the menu bar — no Dock icon,
            no window until you click it. One file for every Mac.</p>
         <div class="btnrow">
-          <a class="btn" href="manta-monitor-macos.zip">Download · 670 KB</a>
+          <a class="btn" href="manta-monitor-macos.zip">Download · 850 KB</a>
           <a class="btn ghost" href="manual-macos.pdf">Manual</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Linux</h3>
+        <div class="meta">GTK 3 + WebKit2GTK · x86-64, ARM &amp; Raspberry Pi</div>
+        <p>Unpack and run the installer. Installs for your user only, no root.
+           Lives in the tray, or opens as a window where there is no tray.</p>
+        <div class="btnrow">
+          <a class="btn" href="manta-monitor-linux.tar.gz">Download · 310 KB</a>
+          <a class="btn ghost" href="manual-linux.pdf">Manual</a>
         </div>
       </div>
 
@@ -151,11 +171,53 @@
         <p>Installs through Decky Loader. You can paste the download address
            straight into Decky — see below.</p>
         <div class="btnrow">
-          <a class="btn" href="manta-link.zip">Download · 11 KB</a>
+          <a class="btn" href="manta-link.zip">Download · 12 KB</a>
           <a class="btn ghost" href="manual-steam-deck.pdf">Manual</a>
         </div>
       </div>
 
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Linux setup</h2>
+    <p class="sub">A minute, in a terminal</p>
+
+    <div class="step">
+      <div class="n">Step 1</div>
+      <h4>Unpack and install</h4>
+      <p>Open a terminal in the folder you downloaded to and paste this. If GTK
+         or WebKit is missing, the installer stops and prints the one command
+         that installs them on your distribution.</p>
+      <div class="copy">
+        <code>tar xzf manta-monitor-linux.tar.gz &amp;&amp; cd manta-monitor-0.2.0-linux &amp;&amp; ./install.sh</code>
+        <button type="button" data-copy="tar xzf manta-monitor-linux.tar.gz &amp;&amp; cd manta-monitor-0.2.0-linux &amp;&amp; ./install.sh">Copy</button>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 2 — once</div>
+      <h4>Let it talk to the Manta</h4>
+      <p>Linux lets only root write to a USB device until a rule says
+         otherwise. This one matches only the Manta's USB IDs and gives access
+         to whoever is logged in at the computer. Run it in the same folder; it
+         asks for your password. Then unplug the Manta and plug it back in.</p>
+      <div class="copy">
+        <code>./install.sh --udev</code>
+        <button type="button" data-copy="./install.sh --udev">Copy</button>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="n">Step 3</div>
+      <h4>Use it</h4>
+      <p>Start <b>Manta Monitor</b> from your applications menu, or run
+         <code>manta-monitor</code>. It sits in the tray; on stock GNOME, which
+         has no tray, it opens as a window. Plug the Manta in by <b>USB-C in
+         wired / native mode</b> and turn on <b>SEND TO MANTA</b> at the bottom
+         of the panel.</p>
     </div>
   </div>
 </section>
@@ -267,10 +329,11 @@
     <div class="scroll">
       <table>
         <tr><th>File</th><th>SHA-256</th></tr>
-        <tr><td>manta-monitor-windows.zip</td><td class="h">7fa6430b3180069bae4b5292d9696c401c20330d45c86dbe261771200b530bf6</td></tr>
-        <tr><td>manta-monitor-windows-folder.zip</td><td class="h">8dc5b32bb9e58f818330b70db435c955310a4930c2e0f68e96c3570ff1d8a0fe</td></tr>
-        <tr><td>manta-monitor-macos.zip</td><td class="h">688ebac5a65525c07a52c645fb49fc48c839f8a7de630a66fbb81439e4c788ae</td></tr>
-        <tr><td>manta-link.zip</td><td class="h">fa623883754c7b887121a32b629962fb5dff40f49461c7522a6392ec0e4ca768</td></tr>
+        <tr><td>manta-monitor-windows.zip</td><td class="h">c1e5c90947d45180828ca048adf2e6263eb138cf8d116f9569f7d52cb1ad3d76</td></tr>
+        <tr><td>manta-monitor-windows-folder.zip</td><td class="h">3f256fc119a8641f8701458fc9a73211b9f2a9c16b26f182fd23794c267c2879</td></tr>
+        <tr><td>manta-monitor-macos.zip</td><td class="h">2fec8abc04c65b4a7481108ae0059b53dd047c78f2c3daf0266a68664af4e1fe</td></tr>
+        <tr><td>manta-monitor-linux.tar.gz</td><td class="h">78721796065b02ff91f11f80bbc71d6456366ee813eafc5dffc74d6496adc128</td></tr>
+        <tr><td>manta-link.zip</td><td class="h">6e5d3f97a2d5d88d481cb1d25574cd748a4a77c397b98a955803173e6520ee29</td></tr>
       </table>
     </div>
     <div class="step" style="margin-top:18px">
@@ -279,10 +342,15 @@
         <code>certutil -hashfile "manta-monitor-windows.zip" SHA256</code>
         <button type="button" data-copy='certutil -hashfile "manta-monitor-windows.zip" SHA256'>Copy</button>
       </div>
-      <p style="margin:10px 0 8px">…or on macOS and Steam Deck:</p>
+      <p style="margin:10px 0 8px">…on macOS:</p>
       <div class="copy">
         <code>shasum -a 256 manta-monitor-macos.zip</code>
         <button type="button" data-copy="shasum -a 256 manta-monitor-macos.zip">Copy</button>
+      </div>
+      <p style="margin:10px 0 8px">…or on Linux and Steam Deck:</p>
+      <div class="copy">
+        <code>sha256sum manta-monitor-linux.tar.gz</code>
+        <button type="button" data-copy="sha256sum manta-monitor-linux.tar.gz">Copy</button>
       </div>
     </div>
   </div>
@@ -290,7 +358,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Manta Monitor 0.1.0 · MIT licensed ·
+    <p>Manta Monitor 0.2.0 · MIT licensed ·
        <a href="open-source-dependencies.pdf">Open source dependencies</a></p>
     <p>Reads local hardware and writes to a USB device. It makes no network
        requests of any kind.</p>

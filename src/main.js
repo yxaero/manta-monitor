@@ -5,6 +5,7 @@ const fs = require('fs');
 const { Settings } = require('./settings');
 const paths = require('./paths');
 const { createProvider } = require('./sensors');
+const { normalizeGpuChoice } = require('./sensors/mock');
 const { MantaLink } = require('./manta-link');
 const { FpsClient } = require('./fps-client');
 const { encodePng } = require('./png');
@@ -19,6 +20,12 @@ const PANEL_MAX_H = 720;
 // a closed/redirected stdout must never crash a tray app over a log line
 process.stdout && process.stdout.on('error', () => {});
 process.stderr && process.stderr.on('error', () => {});
+
+// Sim runs (and the --screenshot self-check) can be pointed at a throwaway
+// profile, so they neither rewrite a real install's settings nor arm a real
+// pad from its saved send:true. Before the single-instance lock, which lives
+// in the profile: a sim then also runs beside an installed copy.
+if (SIM && process.env.MANTA_SIM_USERDATA) app.setPath('userData', process.env.MANTA_SIM_USERDATA);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -381,8 +388,19 @@ function createPanel() {
       contextIsolation: true, nodeIntegration: false, sandbox: false,
     },
   });
-  panel.loadFile(path.join(__dirname, '..', 'ui', 'index.html'));
-  panel.on('blur', () => { if (!SCREENSHOT && !panel.webContents.isDevToolsOpened()) panel.hide(); });
+  // MANTA_SIM_UI: render another copy of ui/ (e.g. a previous commit's) against
+  // the same simulated data, to diff the two panels pixel for pixel
+  const uiDir = SIM && process.env.MANTA_SIM_UI ? process.env.MANTA_SIM_UI : path.join(__dirname, '..', 'ui');
+  // The self-check's shots are only as good as the page behind them: a panel
+  // script error leaves every reading at "—" and says so nowhere. Print the
+  // renderer's warnings and errors with the SHOT lines.
+  if (SCREENSHOT) {
+    panel.webContents.on('console-message', (_e, level, message, line, source) => {
+      if (level >= 2) console.log('RENDERER', level === 3 ? 'error' : 'warn', `${path.basename(source || '')}:${line}`, message);
+    });
+  }
+  panel.loadFile(path.join(uiDir, 'index.html'));
+  panel.on('blur',() => { if (!SCREENSHOT && !panel.webContents.isDevToolsOpened()) panel.hide(); });
 }
 
 function positionPanel() {
@@ -450,7 +468,8 @@ function setPoll(ms) {
 ipcMain.handle('init', () => ({
   settings: settings.get(),
   simulated: SIM,
-  platform: process.platform,
+  // MANTA_SIM_PLATFORM=linux|darwin: preview the panel as another host shows it
+  platform: (SIM && process.env.MANTA_SIM_PLATFORM) || process.platform,
   link: link.status(),
   launchAtLogin: app.getLoginItemSettings().openAtLogin,
   latest,
@@ -463,6 +482,16 @@ ipcMain.handle('set', (_e, key, value) => {
     case 'mode': settings.set('mode', value); break;
     case 'theme': settings.set('theme', value); updateTray(); break;
     case 'menubar': settings.set('menubar', value); updateTray(); break;
+    case 'mantaGpu': {
+      // protocol/gpus.md: null = auto (first GPU), else {id, name}. Applied from
+      // the next poll by providers that list GPUs; the others report one GPU
+      // and have nothing to choose between. Stored in the shape every host
+      // stores, so garbage is saved as Auto rather than as a choice.
+      const choice = normalizeGpuChoice(value);
+      settings.set('mantaGpu', choice);
+      if (provider.setGpuChoice) provider.setGpuChoice(choice);
+      break;
+    }
     case 'launchAtLogin':
       settings.set('launchAtLogin', value);
       app.setLoginItemSettings({ openAtLogin: value, args: [] });
@@ -505,6 +534,12 @@ async function screenshotRun() {
     const f = path.join(outDir, `manta-${name}.png`);
     fs.writeFileSync(f, img.toPNG());
     console.log('SHOT', f, 'size', panel.getSize().join('x'));
+    // A scrollbar with nothing to scroll is a window a fraction of a pixel
+    // short of its content (ui/panel.js reportHeight); a capped view that
+    // really overflows scrolls, and that is fine.
+    const lay = await panel.webContents.executeJavaScript(`(() => { const b = document.querySelector('.pbody');
+      return { sbW: b.offsetWidth - b.clientWidth, over: b.scrollHeight - b.clientHeight }; })()`);
+    console.log('LAYOUT', name, JSON.stringify(lay), lay.sbW > 0 && lay.over <= 0 ? 'FAIL scrollbar with nothing to scroll' : 'ok');
   };
   // The menu-bar art is the one surface a window capture cannot reach, so the
   // self-check writes it out directly, in both graph styles.
@@ -518,6 +553,14 @@ async function screenshotRun() {
   settings.data.menubar = cfg0;
   panel.setPosition(40, 40); panel.show();
   await new Promise(r => setTimeout(r, 3500));
+  // MANTA_SIM_LINK=connected[:<n>]: draw the footer as if n pads (default 1)
+  // were streaming, without arming the real link (which would write to any
+  // pad plugged in). Two or more is the "STREAMING TO n PADS" wording.
+  const simLink = /^connected(?::([1-9]))?$/.exec(process.env.MANTA_SIM_LINK || '');
+  if (simLink) {
+    panel.webContents.send('link', { armed: true, connected: true, count: Number(simLink[1] || 1), ids: ['1A34:0833'] });
+    await new Promise(r => setTimeout(r, 300));
+  }
   await shot('compact');
   await panel.webContents.executeJavaScript(`document.getElementById('m-full').click()`);
   await new Promise(r => setTimeout(r, 1200));
@@ -536,6 +579,44 @@ async function screenshotRun() {
   await panel.webContents.executeJavaScript(`document.getElementById('m-settings').click()`);
   await new Promise(r => setTimeout(r, 800));
   await shot('settings');
+  // MANTA LINK is the last settings group; on a short work area it is below
+  // the fold the same way the end of the full view is
+  await new Promise(r => setTimeout(r, 300));
+  await panel.webContents.executeJavaScript(
+    `(() => { const b = document.querySelector('.pbody'); if (b) b.scrollTop = b.scrollHeight; })()`);
+  await new Promise(r => setTimeout(r, 600));
+  await shot('settings-bottom');
+  // MANTA_SHOT_PICK=<n>: press GPU choice n in the picker (-1 = AUTO) the way a
+  // user would, give the host a poll to apply it, and capture both views. This
+  // runs the whole loop: panel -> set('mantaGpu') -> provider -> gpuSel -> panel.
+  const pick = process.env.MANTA_SHOT_PICK;
+  if (pick !== undefined && pick !== '') {
+    const sel = () => panel.webContents.executeJavaScript('JSON.stringify(S && S.gpuSel)');
+    console.log('STATE before pick', await sel());
+    await panel.webContents.executeJavaScript(
+      `document.querySelector('#gpu-pick button[data-gi="${Number(pick)}"]').click()`);
+    await new Promise(r => setTimeout(r, Math.max(2500, settings.get('pollMs') * 2.5)));
+    console.log('STATE after pick', await sel(), 'saved', JSON.stringify(settings.get('mantaGpu')));
+    await shot('settings-picked');
+    await panel.webContents.executeJavaScript(`document.getElementById('m-compact').click()`);
+    await new Promise(r => setTimeout(r, 800));
+    await shot('compact-picked');
+  }
+  // MANTA_SHOT_SET='<json>': hand set('mantaGpu') a raw value, as an older or
+  // foreign panel could, and log what the host saved and resolved. Parsed
+  // here first, so only JSON reaches the page.
+  const raw = process.env.MANTA_SHOT_SET;
+  if (raw !== undefined && raw !== '') {
+    let v;
+    try { v = JSON.stringify(JSON.parse(raw)); } catch (e) { console.error('MANTA_SHOT_SET:', e.message); }
+    if (v !== undefined) {
+      await panel.webContents.executeJavaScript(`window.monitor.set('mantaGpu', ${v})`);
+      await new Promise(r => setTimeout(r, Math.max(2500, settings.get('pollMs') * 2.5)));
+      console.log('STATE after set', v, await panel.webContents.executeJavaScript('JSON.stringify(S && S.gpuSel)'),
+        'saved', JSON.stringify(settings.get('mantaGpu')));
+      await shot('settings-set');
+    }
+  }
   app.quit();
 }
 
@@ -572,7 +653,15 @@ function dumpPaths() {
 app.whenReady().then(async () => {
   if (PATHS_ONLY) return dumpPaths();
   settings = new Settings(app.getPath('userData'));
+  // MANTA_SIM_MANTAGPU='{"id":..,"name":..}' stages a saved GPU choice - e.g.
+  // one the sim machine does not have, for the "not found" state. In memory,
+  // but the next save of any setting writes it out: pair it with
+  // MANTA_SIM_USERDATA.
+  if (SIM && process.env.MANTA_SIM_MANTAGPU) {
+    try { settings.data.mantaGpu = JSON.parse(process.env.MANTA_SIM_MANTAGPU); } catch (e) { console.error('MANTA_SIM_MANTAGPU:', e.message); }
+  }
   provider = createProvider({ sim: SIM });
+  if (provider.setGpuChoice) provider.setGpuChoice(settings.get('mantaGpu') || null);
   link = new MantaLink(st => {
     if (panel && !panel.isDestroyed()) panel.webContents.send('link', st);
     updateTray();

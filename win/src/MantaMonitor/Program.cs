@@ -108,7 +108,9 @@ namespace MantaMonitor
 
             if (args.Contains("--sensors"))
             {
-                var hw = new HardwareMonitor();
+                // With the saved mantaGpu, so the dump's GPU list says which
+                // card this machine's settings actually send.
+                var hw = new HardwareMonitor { GpuChoice = GpuChoice.From(new Settings().Get<object>("mantaGpu")) };
                 hw.Open();
                 System.Threading.Thread.Sleep(1200);   // let rate sensors settle
                 hw.Snapshot();
@@ -121,33 +123,129 @@ namespace MantaMonitor
                 return;
             }
 
+            // --snapshot: one poll written to data\snapshot.json, then exit.
+            // A test hook for the GPU list and the mantaGpu resolution: the
+            // setting is read from settings.json exactly as a launch reads it,
+            // and --sim swaps in the simulated two-GPU source. The SYSMON frame
+            // the pad would get is printed and logged beside it, so the GPU
+            // bytes (4, 6, 9) can be checked against the GPU gpuSel names.
+            if (args.Contains("--snapshot"))
+            {
+                Log.Init();
+                var choice = GpuChoice.From(new Settings().Get<object>("mantaGpu"));
+                object snap;
+                string frame = null;
+                if (_sim)
+                {
+                    MockSensors.Choice = choice;
+                    snap = MockSensors.Next();
+                }
+                else
+                {
+                    var hw = new HardwareMonitor { GpuChoice = choice };
+                    hw.Open();
+                    System.Threading.Thread.Sleep(1200);   // let rate sensors settle
+                    hw.Snapshot();
+                    snap = hw.Snapshot();
+                    frame = BitConverter.ToString(SysmonEncoder.Encode(hw.LastTelemetry), 0, 10)
+                        .Replace("-", " ").ToLowerInvariant();
+                    hw.Dispose();
+                }
+                var snapPath = AppPaths.InData("snapshot.json");
+                System.IO.File.WriteAllText(snapPath, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(snap));
+                Log.Info("--snapshot: " + snapPath + (frame != null ? " frame " + frame : ""));
+                Console.WriteLine(snapPath);
+                if (frame != null) Console.WriteLine("frame " + frame);
+                return;
+            }
+
             // --replacing marks the elevated copy launched by SensorAccess. The
             // outgoing instance is still shutting down at that moment, so a
             // plain "already running, exit" check would have the user accept a
             // UAC prompt and then watch nothing happen.
             bool replacing = args.Contains("--replacing");
-            using (var mutex = new Mutex(true, "Genki.MantaMonitor.SingleInstance", out bool first))
+            // The two self-checks take a mutex of their own. Under the normal
+            // one, --screenshot exited without a single capture whenever the
+            // app was already running - which, on a machine that actually uses
+            // it, is nearly always. Running beside that instance is what the
+            // two guards below (settings kept in memory, link not re-armed)
+            // make safe.
+            bool selfCheck = _screenshot || _showPanel;
+            string mutexName = selfCheck ? SelfCheckMutex : SingleInstanceMutex;
+            // Before the instance check, so a copy that stands down says so in
+            // the log instead of leaving no trace at all.
+            Log.Init();
+            using (var mutex = new Mutex(true, mutexName, out bool first))
             {
-                if (!first && replacing)
+                // "first" is createdNew. It is also false when the mutex exists
+                // but nobody owns it - its owner died, or another copy has it
+                // open only to look (NormalInstanceRunning) - so try to take it
+                // before standing down rather than trusting it alone.
+                if (!first)
                 {
-                    Log.Init();
-                    Log.Info("replacing the running instance - waiting for it to exit");
-                    first = mutex.WaitOne(TimeSpan.FromSeconds(15));
-                    if (!first) Log.Warn("previous instance did not exit within 15s");
+                    TimeSpan wait = TimeSpan.Zero;
+                    if (replacing)
+                    {
+                        wait = TimeSpan.FromSeconds(15);
+                        Log.Info("replacing the running instance - waiting for it to exit");
+                    }
+                    else if (selfCheck)
+                    {
+                        // Two self-checks at once would overlap their panels on
+                        // screen, so the second one queues behind the first - a
+                        // --screenshot run takes about 10 s - rather than racing it.
+                        wait = TimeSpan.FromSeconds(SelfCheckWaitSeconds);
+                        Log.Info("another self-check is running - waiting up to " + SelfCheckWaitSeconds + " s for it to finish");
+                    }
+                    first = Acquire(mutex, wait);
                 }
-                if (!first) return;
+                if (!first)
+                {
+                    if (replacing)
+                        Log.Warn("previous instance did not exit within 15s");
+                    else if (selfCheck)
+                    {
+                        // A self-check that checked nothing is not a pass. This
+                        // used to return here with exit code 0, no log line and
+                        // no screenshots, which a script reads as success.
+                        string why = "self-check NOT RUN: another self-check (--screenshot or --show-panel) " +
+                                     "still held " + SelfCheckMutex + " after " + SelfCheckWaitSeconds + " s" + OtherCopies();
+                        Log.Error(why);
+                        Console.WriteLine(why);
+                        Environment.ExitCode = SelfCheckNotRunExitCode;
+                    }
+                    else
+                        Log.Info("already running - this copy exits");
+                    return;
+                }
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Log.Init();
 
+                _settings = new Settings();
+                // A self-check run from the user's own folder reads the same
+                // settings.json as the instance already running there, and the
+                // self-check's mode clicks would rewrite it under that
+                // instance's feet. Which folder the other instance uses is not
+                // knowable from here, so any running instance is reason enough.
+                if (selfCheck && NormalInstanceRunning())
+                {
+                    _settings.Persist = false;
+                    Log.Info("self-check beside a running instance: settings changes stay in memory");
+                }
+
+                // Before the first poll, so the first sample already sends the
+                // saved GPU instead of gpus[0] for one tick. The simulated
+                // source gets it too: it is also the fallback when a real poll
+                // fails.
+                var gpuChoice = GpuChoice.From(_settings.Get<object>("mantaGpu"));
+                MockSensors.Choice = gpuChoice;
                 if (!_sim)
                 {
-                    _hw = new HardwareMonitor();
+                    _hw = new HardwareMonitor { GpuChoice = gpuChoice };
                     _hw.Open();
                 }
 
-                _settings = new Settings();
                 _menubar = TrayIcon.Config.From(_settings);
 
                 _link = new MantaLink(() =>
@@ -158,6 +256,7 @@ namespace MantaMonitor
 
                 _bridge = new Bridge();
                 _panel = new PanelForm();
+                _panel.SetBase(_settings.Base());
                 _bridge.Send = json => _panel.Post(json);
                 _bridge.OnInit = BuildInit;
                 _bridge.OnSet = (k, v) =>
@@ -170,16 +269,35 @@ namespace MantaMonitor
                             _link.SetArmed(Convert.ToBoolean(v));
                             break;
                         case "pollMs":
-                            var ms = Math.Max(250, Math.Min(5000, Convert.ToInt32(v)));
-                            _settings.Set("pollMs", ms);
-                            if (_sampleTimer != null) _sampleTimer.Interval = ms;
+                            // The same parse and 250..5000 hold as Settings.Load,
+                            // so a value from the page and one from the file are
+                            // treated alike. Not a number: keep the current rate.
+                            var ms = Settings.PollMs(v);
+                            if (ms == null) { Log.Warn("pollMs " + v + " is not a number - ignored"); break; }
+                            _settings.Set("pollMs", ms.Value);
+                            if (_sampleTimer != null) _sampleTimer.Interval = ms.Value;
                             break;
                         case "theme":
                             _settings.Set("theme", v);
+                            _panel.SetBase(_settings.Base());
                             RefreshTrayIcon();
                             break;
                         case "mode":
                             _settings.Set("mode", Convert.ToString(v));
+                            break;
+                        case "mantaGpu":
+                            // null for Auto, or {id, name} from the panel's GPU
+                            // selector (a Dictionary, via JavaScriptSerializer).
+                            // Stored as parsed, so a malformed value cannot sit
+                            // in settings.json as a "choice" that never matches.
+                            var gpu = GpuChoice.From(v);
+                            Log.Info("mantaGpu -> " + (gpu?.ToString() ?? "auto"));   // the line above shows only a type name
+                            _settings.Set("mantaGpu", gpu?.ToSetting());
+                            MockSensors.Choice = gpu;
+                            if (_hw != null) _hw.GpuChoice = gpu;
+                            // Poll now rather than up to pollMs later, so the
+                            // panel's sent-GPU tag moves as the user clicks.
+                            Tick();
                             break;
                         case "sensorAccess":
                             // The ENABLE button in Settings. The panel sends this
@@ -280,7 +398,81 @@ namespace MantaMonitor
                 // async continuations inside StartAsync need.
                 _panel.BeginInvoke((Action)(async () => await StartAsync(uiRoot)));
                 Application.Run();
+
+                // Hand the mutex over cleanly. Disposing it does not release
+                // it, so without this every exit abandons it and the next
+                // owner's wait sees AbandonedMutexException (Acquire takes
+                // that too, since a killed copy cannot release anything).
+                try { mutex.ReleaseMutex(); }
+                catch (ApplicationException) { }
             }
+        }
+
+        private const string SingleInstanceMutex = "Genki.MantaMonitor.SingleInstance";
+        private const string SelfCheckMutex = "Genki.MantaMonitor.SelfCheck";
+
+        /// <summary>How long a self-check queues behind another before giving up.</summary>
+        private const int SelfCheckWaitSeconds = 30;
+
+        /// <summary>
+        /// Exit code of a --screenshot / --show-panel run that did nothing
+        /// because another self-check held the lock throughout the wait.
+        /// --check-protocol uses 1 for a failed check, and so does
+        /// --screenshot for a capture that fails its EDGE check.
+        /// </summary>
+        private const int SelfCheckNotRunExitCode = 3;
+
+        /// <summary>
+        /// Take a named mutex this process did not get at creation, waiting up
+        /// to <paramref name="wait"/>. An abandoned mutex - its owner was
+        /// killed, or exited without releasing it - is ours as well: WaitOne
+        /// reports that by throwing, and before this the --replacing wait
+        /// crashed on exactly that when the outgoing instance exited.
+        /// </summary>
+        private static bool Acquire(Mutex mutex, TimeSpan wait)
+        {
+            try { return mutex.WaitOne(wait); }
+            catch (AbandonedMutexException)
+            {
+                Log.Warn("the previous holder of the instance lock exited without releasing it - taking it over");
+                return true;
+            }
+        }
+
+        /// <summary>The other running copies of this exe, for the log line of a copy that stands down.</summary>
+        private static string OtherCopies()
+        {
+            try
+            {
+                var me = System.Diagnostics.Process.GetCurrentProcess();
+                var others = System.Diagnostics.Process.GetProcessesByName(me.ProcessName)
+                    .Where(p => p.Id != me.Id)
+                    .Select(p =>
+                    {
+                        string path;
+                        try { path = p.MainModule.FileName; }
+                        catch { path = "?"; }   // an elevated copy refuses an unelevated look
+                        return "PID " + p.Id + " " + path;
+                    })
+                    .ToList();
+                return others.Count == 0 ? "" : " (running: " + string.Join("; ", others) + ")";
+            }
+            catch (Exception e) { return " (could not list running copies: " + e.Message + ")"; }
+        }
+
+        /// <summary>Is a normal (tray) instance running in this session?</summary>
+        private static bool NormalInstanceRunning()
+        {
+            try
+            {
+                if (!Mutex.TryOpenExisting(SingleInstanceMutex, out var m)) return false;
+                m.Dispose();
+                return true;
+            }
+            // An elevated instance's mutex refuses a non-elevated open, but
+            // it exists, and that is all this asks.
+            catch (UnauthorizedAccessException) { return true; }
+            catch (Exception e) { Log.Warn("instance check: " + e.Message); return true; }
         }
 
         private static async Task StartAsync(string uiRoot)
@@ -291,15 +483,24 @@ namespace MantaMonitor
                 Log.Info("webview ready");
                 RestorePanelPlacement();
 
-                var timer = new System.Windows.Forms.Timer { Interval = _settings.Get<int>("pollMs", 1000) };
+                // Settings.Load has already held pollMs to 250..5000; parsed
+                // again here so this line cannot throw whatever the dictionary
+                // holds - Timer.Interval rejects 0 and below, and that took the
+                // whole app down with "could not start its panel".
+                int pollMs = Settings.PollMs(_settings.Get<object>("pollMs")) ?? Settings.PollMsDefault;
+                Log.Info("sampling every " + pollMs + " ms");
+                var timer = new System.Windows.Forms.Timer { Interval = pollMs };
                 _sampleTimer = timer;
                 timer.Tick += (s, e) => Tick();
                 timer.Start();
                 Tick();
 
-                // Restore the armed state so the link survives a restart.
+                // Restore the armed state so the link survives a restart - but
+                // not in a self-check. It may be running beside the real
+                // instance, and two processes writing SYSMON frames to one pad
+                // interleave them. The SEND toggle still arms it on request.
                 Log.Info("boot send=" + _settings.Get<bool>("send", false));
-                if (!_sim && _settings.Get<bool>("send", false)) _link.SetArmed(true);
+                if (!_sim && !_screenshot && !_showPanel && _settings.Get<bool>("send", false)) _link.SetArmed(true);
                 PushSensorAccess();
 
                 if (_showPanel)
@@ -487,6 +688,8 @@ namespace MantaMonitor
             try
             {
                 r.CpuTemp = Num(Get(snap, "cpu"), "temp");
+                // snapshot.gpu is the GPU being sent to the pad, not gpus[0],
+                // so the tray and the pad always show the same card.
                 r.GpuLoad = Num(Get(snap, "gpu"), "load");
 
                 var mem = Get(snap, "mem");
@@ -653,17 +856,20 @@ namespace MantaMonitor
         // Mirrors the Electron build's --screenshot self-check: capture all
         // three views from the real on-screen window (so the region clipping
         // and notch are in the image, not just the web content) and exit.
+        // Each capture is also checked for a strip under the footer (EDGE).
         private static async Task ScreenshotRunAsync()
         {
             string outDir = Environment.GetEnvironmentVariable("MANTA_SHOT_DIR")
                             ?? Path.GetTempPath();
             Directory.CreateDirectory(outDir);
+            int edgeBad = 0;
 
             async Task Shot(string name, string clickId, int settle)
             {
                 if (clickId != null)
                     await _panel.EvalAsync("document.getElementById('" + clickId + "').click()");
                 await Task.Delay(settle);
+                string foot = await _panel.EvalAsync("getComputedStyle(document.querySelector('.foot')).backgroundColor");
                 var b = _panel.Bounds;
                 using (var bmp = new Bitmap(b.Width, b.Height, PixelFormat.Format32bppArgb))
                 using (var g = Graphics.FromImage(bmp))
@@ -673,6 +879,7 @@ namespace MantaMonitor
                     bmp.Save(f, ImageFormat.Png);
                     Console.WriteLine("SHOT " + f + " size " + b.Width + "x" + b.Height);
                     Log.Info("SHOT " + f);
+                    if (!BottomEdgeOk(name, bmp, foot)) edgeBad++;
                 }
             }
 
@@ -712,8 +919,48 @@ namespace MantaMonitor
             await Shot("compact", "m-compact", 1200);
             await Shot("full", "m-full", 1500);
             await Shot("settings", "m-settings", 1000);
+            // Like a failed --check-protocol. 3 stays "not run".
+            if (edgeBad > 0) Environment.ExitCode = 1;
             _tray.Visible = false;
             Application.Exit();
+        }
+
+        /// <summary>
+        /// D18, nothing of another colour round the card: in a --screenshot
+        /// capture, the card's last row inside the window region must be the
+        /// footer's own colour. A line of the backdrop there is the region
+        /// running past the page's card (see PanelForm.PostCardHeight). A screen copy
+        /// also shows whatever covers the panel, so look at the PNG before
+        /// blaming the layout for a BAD.
+        /// </summary>
+        private static bool BottomEdgeOk(string name, Bitmap bmp, string footCss)
+        {
+            var c = System.Text.RegularExpressions.Regex.Matches(footCss ?? "", @"\d+");
+            var row = _panel.BottomCardRow();
+            if (c.Count < 3 || row.Y < 0 || row.Y >= bmp.Height || row.Right > bmp.Width)
+            {
+                string why = "EDGE " + name + ": not checked (footer colour " + footCss + ", row " + row + ", capture "
+                             + bmp.Width + "x" + bmp.Height + ")";
+                Console.WriteLine(why);
+                Log.Warn(why);
+                return false;
+            }
+            int r = int.Parse(c[0].Value), g = int.Parse(c[1].Value), b = int.Parse(c[2].Value);
+            int off = 0;
+            Color other = Color.Empty;
+            for (int x = row.Left; x < row.Right; x++)
+            {
+                var p = bmp.GetPixel(x, row.Y);
+                if (Math.Max(Math.Abs(p.R - r), Math.Max(Math.Abs(p.G - g), Math.Abs(p.B - b))) <= 2) continue;
+                if (off++ == 0) other = p;
+            }
+            string line = "EDGE " + name + " last card row y=" + row.Y + ": " + (row.Width - off) + "/" + row.Width
+                          + " px in the footer's #" + r.ToString("X2") + g.ToString("X2") + b.ToString("X2")
+                          + (off == 0 ? " - ok" : " - BAD, e.g. #" + other.R.ToString("X2") + other.G.ToString("X2") + other.B.ToString("X2"));
+            Console.WriteLine(line);
+            if (off == 0) Log.Info(line);
+            else Log.Warn(line);
+            return off == 0;
         }
     }
 }

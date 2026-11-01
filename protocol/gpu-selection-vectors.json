@@ -1,0 +1,138 @@
+{
+  "spec": "protocol/gpus.md, section Setting (steps 1-5)",
+  "about": "Which GPU each host sends to the pad for a given GPU list and mantaGpu setting. Every implementation of the rule is held to this file: Windows (ProtocolCheck, --check-protocol), macOS (--selftest-gpus <this file>), Linux (linux/tests/test_selection.py), and the Electron mock plus the panel's click preview (scripts/check-gpu-selection.js). gpus is [id, name] in system order (the id a string; the name a string, or null for a GPU whose driver reports none); choice is the raw mantaGpu value as read from settings.json or sent by the panel; expect is gpuSel.",
+  "cases": [
+    {
+      "name": "no GPUs, no setting",
+      "gpus": [],
+      "choice": null,
+      "expect": {"index": -1, "id": null, "auto": true, "missing": false}
+    },
+    {
+      "name": "no GPUs, a saved choice",
+      "why": "missing means 'fell back to gpus[0]'; with no GPU there is nothing to fall back to",
+      "gpus": [],
+      "choice": {"id": "/gpu-nvidia/0", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": -1, "id": null, "auto": false, "missing": false}
+    },
+    {
+      "name": "auto sends the first GPU",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": null,
+      "expect": {"index": 0, "id": "/gpu-amd/0", "auto": true, "missing": false}
+    },
+    {
+      "name": "id and name match",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/0", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/0", "auto": false, "missing": false}
+    },
+    {
+      "name": "identical cards told apart by id",
+      "gpus": [["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"], ["/gpu-nvidia/1", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/1", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/1", "auto": false, "missing": false}
+    },
+    {
+      "name": "card moved slot: stale id, unique name",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/3", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/0", "auto": false, "missing": false}
+    },
+    {
+      "name": "cards swapped slots: the name follows the chosen card",
+      "why": "positional ids (LHM /gpu-nvidia/N, Linux PCI slots) move to another card; an id alone must not win",
+      "gpus": [["/gpu-nvidia/0", "NVIDIA GeForce RTX 4070 SUPER"], ["/gpu-nvidia/1", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/0", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/1", "auto": false, "missing": false}
+    },
+    {
+      "name": "chosen card removed, another card inherited its id",
+      "why": "the 4070 is not the user's choice: fall back and say so",
+      "gpus": [["/gpu-nvidia/0", "NVIDIA GeForce RTX 4070 SUPER"]],
+      "choice": {"id": "/gpu-nvidia/0", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 0, "id": "/gpu-nvidia/0", "auto": false, "missing": true}
+    },
+    {
+      "name": "same id, card renamed",
+      "why": "indistinguishable from a different card in that slot; flagged so the user re-picks",
+      "gpus": [["pci-0000:00:02.0", "Intel UHD Graphics 770"], ["pci-0000:03:00.0", "AMD Radeon RX 7800 XT"]],
+      "choice": {"id": "pci-0000:03:00.0", "name": "AMD Navi 32"},
+      "expect": {"index": 0, "id": "pci-0000:00:02.0", "auto": false, "missing": true}
+    },
+    {
+      "name": "identical cards, stale id: not guessed",
+      "gpus": [["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"], ["/gpu-nvidia/1", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/7", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 0, "id": "/gpu-nvidia/0", "auto": false, "missing": true}
+    },
+    {
+      "name": "one of two identical cards removed: the unique name matches",
+      "gpus": [["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/1", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 0, "id": "/gpu-nvidia/0", "auto": false, "missing": false}
+    },
+    {
+      "name": "saved GPU gone",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-intel/0", "name": "Intel(R) Arc(TM) A770 Graphics"},
+      "expect": {"index": 0, "id": "/gpu-amd/0", "auto": false, "missing": true}
+    },
+    {
+      "name": "names are case-sensitive",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/3", "name": "nvidia geforce rtx 3090"},
+      "expect": {"index": 0, "id": "/gpu-amd/0", "auto": false, "missing": true}
+    },
+    {
+      "name": "name only",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/0", "auto": false, "missing": false}
+    },
+    {
+      "name": "null id with a name",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": null, "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/0", "auto": false, "missing": false}
+    },
+    {
+      "name": "id only",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "/gpu-nvidia/0"},
+      "expect": {"index": 1, "id": "/gpu-nvidia/0", "auto": false, "missing": false}
+    },
+    {
+      "name": "empty object reads as auto",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {},
+      "expect": {"index": 0, "id": "/gpu-amd/0", "auto": true, "missing": false}
+    },
+    {
+      "name": "empty strings read as auto",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": {"id": "", "name": ""},
+      "expect": {"index": 0, "id": "/gpu-amd/0", "auto": true, "missing": false}
+    },
+    {
+      "name": "a bare string reads as auto",
+      "gpus": [["/gpu-amd/0", "AMD Radeon(TM) Graphics"], ["/gpu-nvidia/0", "NVIDIA GeForce RTX 3090"]],
+      "choice": "NVIDIA GeForce RTX 3090",
+      "expect": {"index": 0, "id": "/gpu-amd/0", "auto": true, "missing": false}
+    },
+    {
+      "name": "a GPU with no name, picked: matched by id",
+      "why": "the panel saves a nameless GPU as {id, name: null}; with no name to compare, the id alone decides (step 2)",
+      "gpus": [["pci-0000:01:00.0", "AMD Radeon RX 7800 XT"], ["pci-0000:05:00.0", null]],
+      "choice": {"id": "pci-0000:05:00.0", "name": null},
+      "expect": {"index": 1, "id": "pci-0000:05:00.0", "auto": false, "missing": false}
+    },
+    {
+      "name": "a slot whose card reports no name does not match a saved name",
+      "why": "the saved card had a name; the nameless card now in its slot cannot be shown to be it, and no listed GPU has that name (steps 2-4)",
+      "gpus": [["pci-0000:01:00.0", "AMD Radeon RX 7800 XT"], ["pci-0000:05:00.0", null]],
+      "choice": {"id": "pci-0000:05:00.0", "name": "NVIDIA GeForce RTX 3090"},
+      "expect": {"index": 0, "id": "pci-0000:01:00.0", "auto": false, "missing": true}
+    }
+  ]
+}

@@ -24,16 +24,48 @@ jobs:
       # No npm ci: the conformance runner imports src/manta-link.js, whose only
       # dependency (node-hid) is loaded in a try/catch and is not needed to
       # encode a frame. Keeps this job fast and platform-independent.
-      - name: Windows encoder vs golden vectors
+      # (The shipped Windows host's C# encoder is checked in windows-host.)
+      # Every runner here exits 1 when its golden file is missing or its array
+      # is empty: a run that checked nothing is not a pass.
+      - name: JavaScript encoder (src/manta-link.js) vs golden vectors
         run: node scripts/check-protocol.js
 
       - name: Steam Deck encoder vs golden vectors
         run: python3 deck/manta-link/test_protocol.py
 
-      # Both encoders must agree with protocol/test-vectors.json. This is the
-      # mechanism that stops two implementations in two languages drifting -
+      - name: Linux host encoder vs golden vectors
+        run: python3 -B linux/manta-monitor.py --conformance protocol/test-vectors.json
+
+      # Every encoder must agree with protocol/test-vectors.json. This is the
+      # mechanism that stops implementations in different languages drifting -
       # it already caught Python's banker's rounding sending a different byte
       # than JavaScript for the same reading on every .5 boundary.
+
+      # Same idea for which GPU is sent (protocol/gpus.md): the Electron mock
+      # and the panel's click preview against protocol/gpu-selection-vectors.json.
+      # Windows checks it in --check-protocol, Linux in its unit tests.
+      - name: GPU selection vs golden cases (JS)
+        run: node scripts/check-gpu-selection.js
+
+  linux-host:
+    name: Linux host unit tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.9 is Debian 11's python3, the oldest install.sh supports.
+        python-version: ['3.9', '3.11']
+    # The official Debian images rather than setup-python, which has no 3.9
+    # for the Ubuntu 26.04 that ubuntu-latest now is.
+    container: python:${{ matrix.python-version }}-slim
+    steps:
+      - uses: actions/checkout@v4
+
+      # GTK-free: sensors, GPUs and the link run against fake sysfs trees,
+      # and test_selection.py holds the resolver to the shared golden cases.
+      - name: Unit tests
+        working-directory: linux
+        run: python3 -B -m unittest discover -v
 
   windows-host:
     name: Windows host build + protocol conformance
@@ -54,8 +86,8 @@ jobs:
       - name: Build
         run: dotnet build win/src/MantaMonitor/MantaMonitor.csproj -c Release
 
-      # The THIRD encoder held to protocol/test-vectors.json, alongside the
-      # JavaScript and Python ones. C# has the same banker's-rounding trap as
+      # The C# encoder held to protocol/test-vectors.json, alongside the
+      # JavaScript and two Python ones. C# has the same banker's-rounding trap as
       # Python - Math.Round(42.5) is 42 - so this guard is not theoretical.
       - name: SYSMON protocol conformance (C#)
         shell: pwsh
@@ -85,17 +117,38 @@ jobs:
         with:
           python-version: '3.11'
 
+      # Every tracked script, picked by extension and not by directory. The
+      # old pathspec 'src/**/*.js' needs a subdirectory, so it skipped
+      # src/main.js and friends and never reached ui/ or win/ at all: the
+      # panel every host ships (ui/panel.js) was never parsed, and a typo
+      # there would have shipped a blank panel on Windows, macOS and Linux.
+      # node --check only parses - it resolves no imports and runs nothing -
+      # so browser scripts (ui/panel.js, win/.../Bridge.js) are fine here.
       - name: JavaScript
         run: |
-          for f in $(git ls-files 'src/**/*.js' 'scripts/*.js'); do
-            node --check "$f" || exit 1
-          done
+          rc=0; n=0; panel=0
+          while IFS= read -r -d '' f; do
+            n=$((n + 1))
+            if [ "$f" = ui/panel.js ]; then panel=1; fi
+            node --check "$f" || { echo "::error file=$f::node --check failed"; rc=1; }
+          done < <(git ls-files -z -- '*.js' '*.mjs' '*.cjs')
+          echo "syntax-checked $n files"
+          # Self-test, like the hygiene job's: the list must still reach the
+          # shipped panel, so this step cannot quietly go back to checking
+          # only a subset of the tree.
+          if [ "$panel" != 1 ]; then
+            echo "::error::ui/panel.js was not syntax-checked - the file list is wrong"
+            exit 1
+          fi
+          exit $rc
 
       - name: Python
-        run: python3 -m py_compile deck/manta-link/main.py deck/manta-link/test_protocol.py
+        run: |
+          python3 -m py_compile deck/manta-link/main.py deck/manta-link/test_protocol.py \
+            linux/manta-monitor.py linux/manta_monitor/*.py linux/tests/*.py
 
       - name: Shell
-        run: bash -n deck/probe.sh
+        run: for f in deck/probe.sh linux/*.sh; do bash -n "$f" || exit 1; done
 
       - name: JSON
         run: |

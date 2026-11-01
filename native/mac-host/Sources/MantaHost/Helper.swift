@@ -17,6 +17,8 @@ final class Helper {
     private var _latest: [String: Any] = [:]
     private var stamp = Date.distantPast
     private var scheduled = false
+    /// Set by stop(), at quit: no launch or restart after it.
+    private var stopped = false
 
     /// Values go stale rather than freezing on screen if the helper dies.
     private let staleAfter: TimeInterval = 5
@@ -34,7 +36,7 @@ final class Helper {
 
     func start() {
         guard let path, FileManager.default.fileExists(atPath: path) else {
-            FileHandle.standardError.write("manta-sensors not found — temps/power will show —\n".data(using: .utf8)!)
+            writeStderr("manta-sensors not found — temps/power will show —\n")
             return
         }
         // Packagers do not reliably preserve the exec bit through zip/DMG round
@@ -44,7 +46,6 @@ final class Helper {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         let pipe = Pipe()
-        self.pipe = pipe
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         pipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
@@ -52,30 +53,44 @@ final class Helper {
             if !d.isEmpty { self?.consume(d) }
         }
         p.terminationHandler = { [weak self] _ in self?.restart(after: 5) }
+        // Launched under the lock that stop() takes, so a quit that lands
+        // while a restart is under way either finds this process in `proc`
+        // or stops it from being launched at all.
+        lock.lock()
+        if stopped {
+            lock.unlock()
+            pipe.fileHandleForReading.readabilityHandler = nil
+            return
+        }
+        self.pipe = pipe
         do {
             // launch() throws synchronously for a wrong-architecture binary
             // (EBADARCH) — the termination handler never runs, so this must be
             // caught or the host dies at startup with sensors permanently dead.
             try p.run()
             proc = p
+            lock.unlock()
         } catch {
-            FileHandle.standardError.write("manta-sensors launch failed: \(error)\n".data(using: .utf8)!)
+            lock.unlock()
+            writeStderr("manta-sensors launch failed: \(error)\n")
             restart(after: 60)
         }
     }
 
     private func restart(after: TimeInterval) {
         lock.lock()
-        guard !scheduled else { lock.unlock(); return }   // a failed launch can signal twice
+        // a failed launch can signal twice; after stop() nothing restarts
+        guard !scheduled, !stopped else { lock.unlock(); return }
         scheduled = true
+        let old = pipe
+        pipe = nil
+        proc = nil
         lock.unlock()
         // The old pipe keeps its readability handler — and through it a strong
         // reference to the dispatch source — alive for the life of the process.
         // Every restart leaked one; over a day of a crash-looping helper that is
         // thousands of file descriptors.
-        pipe?.fileHandleForReading.readabilityHandler = nil
-        pipe = nil
-        proc = nil
+        old?.fileHandleForReading.readabilityHandler = nil
         buffer.removeAll()               // a half-line from the dead process
         DispatchQueue.global().asyncAfter(deadline: .now() + after) { [weak self] in
             guard let self else { return }
@@ -96,10 +111,26 @@ final class Helper {
         if buffer.count > 1 << 16 { buffer.removeAll() }   // runaway guard
     }
 
+    /// Ends the helper for good, at quit. SIGTERM, then SIGKILL if it is still
+    /// there half a second later: a helper stuck in an IOKit call never
+    /// writes the line that would end it with SIGPIPE once the host's end of
+    /// the pipe is gone, and used to run on as an orphan. Blocks the caller
+    /// for at most that half second; a healthy helper is gone in
+    /// milliseconds.
     func stop() {
-        pipe?.fileHandleForReading.readabilityHandler = nil
-        proc?.terminate()
-        proc = nil
-        pipe = nil
+        lock.lock()
+        stopped = true
+        let p = proc, out = pipe
+        lock.unlock()
+        out?.fileHandleForReading.readabilityHandler = nil
+        guard let p, p.isRunning else { return }
+        p.terminationHandler = nil           // no restart
+        p.terminate()
+        let deadline = Date().addingTimeInterval(0.5)
+        while p.isRunning && Date() < deadline { usleep(10_000) }
+        if p.isRunning {
+            kill(p.processIdentifier, SIGKILL)
+            hostLog("manta-sensors did not stop on SIGTERM; killed it")
+        }
     }
 }

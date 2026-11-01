@@ -13,8 +13,8 @@ functionally complete; it is marked preview only because it is new.
 
 | | Electron build | This build |
 |---|---|---|
-| Download | 148 MB universal / 78 MB arm64 | **673 KB** |
-| Installed | 380 MB | **1.4 MB** |
+| Download | 148 MB universal / 78 MB arm64 | **about 0.8 MB** |
+| Installed | 380 MB | **about 2 MB** |
 | Memory in use | ~141 MB | **~68 MB** |
 | Architectures | separate arm64 / universal downloads | **one universal file** |
 
@@ -23,8 +23,8 @@ was Chromium. This is the same move the Windows host already made, which went
 from 242 MB to 4 MB.
 
 Because a native binary is small, carrying **both** processor architectures
-costs about 95 KB rather than 150 MB, so there is only one file and nobody has
-to know which Mac they have.
+adds about 260 KB to the download rather than 70 MB, so there is only one file
+and nobody has to know which Mac they have.
 
 **No network, ever.** The panel's three typefaces used to be pulled from
 `fonts.googleapis.com` every time it opened. They now ship inside the app (165
@@ -49,6 +49,21 @@ applies unchanged.
 `~/Library/Application Support/Manta Monitor/settings.json`, so your theme,
 menu-bar layout and poll rate carry across in either direction.
 
+If you edit that file by hand and it no longer parses, the app starts on the
+defaults and keeps your file as `settings.json.corrupt` beside it — the next
+change in the panel rewrites `settings.json`, the copy stays. A save that fails
+(a locked file, a read-only folder) still applies the change until you quit.
+Both are logged to stderr and to the system log:
+
+```bash
+log show --last 1h --predicate 'subsystem == "com.genki.mantamonitor"'
+```
+
+A hand-edited poll rate is held to 250–5000 ms, as on Windows and Linux. A
+hand-edited `theme` or `menubar` that is not an object, or one of their fields
+with the wrong type (`"metrics": "cpu"` rather than `["cpu"]`), keeps the
+default and says so in the same log; the rest of the file still loads.
+
 ---
 
 ## Verified on hardware
@@ -72,7 +87,56 @@ Check it yourself without a menu bar:
 ```bash
 "Manta Monitor.app/Contents/MacOS/Manta Monitor" --conformance protocol/test-vectors.json
 "Manta Monitor.app/Contents/MacOS/Manta Monitor" --dump        # includes link status
+"Manta Monitor.app/Contents/MacOS/Manta Monitor" --selftest-gpus protocol/gpu-selection-vectors.json   # GPU list + which GPU is sent
+"Manta Monitor.app/Contents/MacOS/Manta Monitor" --selftest-sysmon     # readings, not display values, go to the pad
+"Manta Monitor.app/Contents/MacOS/Manta Monitor" --selftest-settings   # how settings.json is read
+"Manta Monitor.app/Contents/MacOS/Manta Monitor" --version             # the bundle's version, starts nothing
 ```
+
+`--dump` also writes `frame: f1 01 01 …` to stderr: the first 10 bytes the
+link sends for the sample in the JSON. They are encoded from the readings,
+not from the JSON's values, which are rounded for display — so a CPU load
+shown as `63.5` is sent as 63 when it was read as 63.46
+(`protocol/sysmon-v1.md` §3, rule 6). With stderr closed the line is
+dropped, and `--dump > snap.json 2>&-; echo $?` still prints `0`.
+
+`--selftest-sysmon` holds that rule on the app's own poll — the call the menu
+bar and `--dump` take each sample with — fed fixed readings in place of the
+CPU counters, the RAM figure and the sensor helper, and checks the frame the
+link would send for each sample. The readings sit where display rounding
+would move each byte, for whichever GPU is sent, and include 20 MiB used of
+a 512 MiB pool, which the rounded value would send as 0, *no data*. It opens
+no pad and starts no helper. The link only takes readings that `Sensors.swift`
+made, so code anywhere else that handed it the rounded snapshot would not
+compile.
+
+`--selftest-settings` holds the poll-rate rule to the same table as Windows
+(`--check-protocol`, "poll rate") and Linux (`linux/tests/test_settings.py`),
+and checks the theme / menu bar merge; it reads and writes no settings file.
+
+`--conformance` and `--selftest-gpus <vectors.json>` exit 1 when the file they
+are given is missing, unreadable or holds no vectors, so a mistyped path fails
+rather than reading as "passed: 0/0". `--conformance` needs the path, and
+holds each vector's `expect` to the first 10 bytes of the frame, as every
+other runner does: one listing fewer or more bytes fails and says so. A
+malformed entry (a vector without a snapshot, a GPU case whose `gpus` is not a
+list of `[id, name]` pairs — the id a string, the name a string or null, as in
+`protocol/gpus.md` — or whose `expect` is incomplete) is that
+entry's own FAIL line; the entries after it are still checked and the run
+still ends with its summary line.
+
+The sensor helper's memory should hold steady. Run it alone and read its
+footprint a few minutes apart: after the first minute it stays put (about
+5 MB on an M1).
+
+```bash
+"Manta Monitor.app/Contents/Resources/manta-sensors" > /dev/null & pid=$!
+vmmap --summary $pid | grep 'Physical footprint:'   # again a few minutes later
+kill $pid
+```
+
+The snapshot lists every GPU (`gpus`) and sends one (`gpu`, chosen in Settings →
+MANTA LINK, default the first) — `protocol/gpus.md`. An M1 has exactly one.
 
 Two pads at once receive the identical frame — it is encoded once per tick and
 written to every matching interface.
@@ -127,7 +191,9 @@ written to every matching interface.
   every IOReport channel the system publishes — 7,287 — and sampled all of them
   once a second to read five numbers. Scoped to the three groups it actually
   uses (237 channels), sustained CPU went from 12.4% to 0.7% and resident
-  memory from 26 MB to 11 MB.
+  memory from 26 MB to 11 MB. It now stays there: each sample is made in its
+  own autorelease pool, where before the helper grew by about 4 KB a second,
+  some 300 MB a day, for as long as it ran.
 
 ---
 
@@ -136,6 +202,13 @@ written to every matching interface.
 ```bash
 bash scripts/bundle-mac-host.sh --universal   # -> dist/native/Manta Monitor.app
 ```
+
+The app icon is made from `build/icon.png` with `sips` and `iconutil`, which
+ship with macOS, unless an Electron build's `icon.icns` is already in
+`dist/mac-universal/`. The bundle is put together and signed in
+`dist/native/.staging` and replaces the previous one only once
+`codesign --verify` passes, so a build that fails leaves the last good app
+where it was.
 
 Source is in `native/mac-host/`. `ui/` is used verbatim — the same files the
 Electron build and the Windows host load — and `Bridge.swift` recreates the
@@ -149,4 +222,15 @@ To see the panel without a menu bar:
 ```
 
 That writes `panel.png` and `tray.png`, the native equivalent of the Electron
-build's `--screenshot` self-check.
+build's `--screenshot` self-check. The capture window is never on screen, so
+WebKit runs the page as hidden and would not advance CSS transitions; `--shot`
+turns transitions and animations off so every switch is drawn in its final
+position. Add `--eval '<js>'` to run script in the panel 3 s in, before the
+shot — clicking one of its own controls, say. That click is a real change and
+is saved to `settings.json` like one made by hand, except LAUNCH AT LOGIN:
+`--shot` never adds or removes a login item. `TRAY` and `TOOLTIP` lines give
+the menu-bar icon's style and size and its hover text.
+
+`--shot` and `--dump` run beside a copy that is already running. An ordinary
+launch does not: a second copy (by bundle id, at any path) logs "already
+running", opens the running copy's panel and quits.

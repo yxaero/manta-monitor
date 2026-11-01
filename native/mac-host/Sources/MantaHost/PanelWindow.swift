@@ -3,10 +3,10 @@ import Cocoa
 /// The panel, as a plain borderless window rather than an NSPopover.
 ///
 /// NSPopover draws its own chrome — a translucent "glass" background, a 1 px
-/// border and an arrow — around whatever it contains. The panel already draws
-/// its own rounded card with its own border and shadow, so the popover put a
-/// second frame around the first. The Electron build never had this: it used a
-/// frameless transparent window, which is what this restores.
+/// border and an arrow — around whatever it contains. The panel draws its own
+/// rounded card and nothing round it, so the popover put a frame where there
+/// should be none. The Electron build never had this: it used a frameless
+/// transparent window, which is what this restores.
 ///
 /// A borderless NSPanel rather than an NSWindow, because a menu-bar app must
 /// not steal focus from whatever the user is working in: `.nonactivatingPanel`
@@ -27,9 +27,9 @@ final class PanelWindow: NSPanel {
         contentView = content
         isOpaque = false
         backgroundColor = .clear
-        // The card's shadow is drawn in CSS, inside the window. A window shadow
-        // as well would trace the square window bounds, not the rounded card,
-        // and show as a rectangle behind it.
+        // No shadow: the card sits on the desktop with nothing round it, and a
+        // window shadow would trace the square window bounds, not the rounded
+        // card, as a translucent rectangle behind it.
         hasShadow = false
         isMovableByWindowBackground = false
         level = .statusBar

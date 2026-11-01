@@ -5,12 +5,12 @@
 --bg:#021D48;--panel:#04244F;--panelHi:#062A5A;--raised:#083166;
 --border:#123E7A;--borderHi:#2A5C9E;
 --text:#F2F5FA;--dim:#AEC4E0;--faint:#6E90BD;
---acc:#C8F135;--onAcc:#0A1526;
+--acc:#C8F135;--accT:#C8F135;--onAcc:#0A1526;
 --ok:#38D1BA;--warn:#FFC24D;--err:#FF5A5A;
 --fd:'Rajdhani',system-ui,sans-serif;--fb:'Barlow',system-ui,sans-serif;--fm:'JetBrains Mono',ui-monospace,monospace;
 /* accent-derived fills — one accent change repaints the whole panel */
 --accF:rgba(200,241,53,.17);--accF2:rgba(200,241,53,.12);--okF:rgba(56,209,186,.2);
---warnF:rgba(255,194,77,.14);--errF:rgba(255,90,90,.16);--okPillF:rgba(56,209,186,.12);
+--warnF:rgba(255,194,77,.14);--warnF2:rgba(255,194,77,.12);--errF:rgba(255,90,90,.16);--okPillF:rgba(56,209,186,.12);
 }
 .fA{fill:var(--accF)}
 .fB{fill:var(--okF)}
@@ -20,9 +20,13 @@ html,body{margin:0;background:transparent;overflow:hidden}
 body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
 
 /* ── dropdown shell ── */
-.drop{position:relative;width:392px;margin:9px 12px 12px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px -14px rgba(0,0,0,.7);overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 22px)}
-.notch{position:absolute;top:-6px;right:104px;width:11px;height:11px;background:var(--panel);border-left:1px solid var(--border);border-top:1px solid var(--border);transform:rotate(45deg);z-index:2}
-.drop.flip .notch{top:auto;bottom:-6px;border-left:0;border-top:0;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
+/* The card sits on the desktop with nothing round it: no border and no
+   shadow. The outline read as a light frame round the panel on Windows, the
+   shadow as a translucent band on macOS and Linux. max-height takes off the
+   9 + 12 px margins (reportHeight() adds the same). */
+.drop{position:relative;width:392px;margin:9px 12px 12px;background:var(--panel);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 21px)}
+.notch{position:absolute;top:-6px;right:104px;width:11px;height:11px;background:var(--panel);transform:rotate(45deg);z-index:2}
+.drop.flip .notch{top:auto;bottom:-6px}
 /* -webkit-app-region has no effect in WebView2; the drag is done by the host
    (PanelForm.BeginDrag) off a mousedown the page reports. The cursor is the
    only hint the user gets, so it matters. */
@@ -32,9 +36,10 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .unpin{appearance:none;width:22px;height:24px;margin-left:6px;display:grid;place-items:center;background:transparent;border:1px solid var(--border);border-radius:3px;color:var(--faint);font-size:13px;line-height:1;padding:0;flex-shrink:0}
 .unpin:hover{color:var(--text);background:var(--raised)}
 /* Sits above the header so it reads before the numbers it explains. */
-.banner{display:flex;align-items:center;gap:8px;padding:6px 12px;background:rgba(255,194,77,.12);border-bottom:1px solid var(--border);flex-shrink:0}
-.banner span{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.7px;color:#ffc24d;flex:1;min-width:0}
-.banner button{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.8px;color:var(--bg);background:#ffc24d;border:0;border-radius:3px;padding:3px 7px;cursor:pointer;flex-shrink:0}
+/* --warn / --warnF2 are per base (applyTheme): the fixed amber was 1.2:1 on WHITE */
+.banner{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--warnF2);border-bottom:1px solid var(--border);flex-shrink:0}
+.banner span{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.7px;color:var(--warn);flex:1;min-width:0}
+.banner button{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.8px;color:var(--bg);background:var(--warn);border:0;border-radius:3px;padding:3px 7px;cursor:pointer;flex-shrink:0}
 .banner button:hover{filter:brightness(1.1)}
 .head h1{margin:0;font-family:var(--fd);font-size:16px;font-weight:700;letter-spacing:.6px;line-height:1;display:flex;align-items:center;color:var(--text);overflow:hidden;white-space:nowrap}
 /* the mark: white PNG, tinted through a mask so it follows the base's foreground */
@@ -57,7 +62,11 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .meter{height:3px;background:var(--raised);position:relative;overflow:hidden;margin-top:6px}
 .meter i{position:absolute;top:0;bottom:0;background:var(--acc)}
 .meter i.b{background:var(--borderHi)}
-.wall{display:flex;gap:2px;align-items:flex-end;height:34px}
+/* drawWall() keeps the bars inside the wall: 1 px gaps (.dense) past 24
+   threads in the compact column, shared bars past 32. overflow only guards
+   the card edge if a wall were ever measured wrong. */
+.wall{display:flex;gap:2px;align-items:flex-end;height:34px;overflow:hidden}
+.wall.dense{gap:1px}
 .wall i{flex:1;min-width:2px;background:var(--borderHi);display:block;min-height:2px}
 .wall i.hot{background:var(--acc)}
 .ring{display:block}
@@ -76,6 +85,16 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .facts span{font-family:var(--fm);font-size:8.5px;letter-spacing:.3px;color:var(--dim);white-space:nowrap}
 .facts b{font-weight:700;color:var(--text)}
 .tpill{padding:1px 4px;border-radius:2px;font-weight:700}
+/* 2+ GPUs: the name and MANTA tag share the big-number line, so telling the
+   rows apart costs no height. Hidden on one GPU, where the row is unchanged. */
+.big .gn{margin-left:auto;padding-left:7px;display:flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden}
+.big .gnm,.big .gn .ord{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.6px;color:var(--dim);white-space:nowrap}
+.big .gnm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* twins' "#1"/"#2" (labHtml in panel.js): beside the name, not in it, so a
+   long name is cut and the "#n" that tells the cards apart is not */
+.big .gn .ord{flex-shrink:0}
+/* the GPU the pad receives — same accent-on-fill grammar as a pressed control */
+.mtag{font-family:var(--fm);font-size:7px;font-weight:700;letter-spacing:.8px;line-height:1;color:var(--onAcc);background:var(--acc);border-radius:2px;padding:2px 4px 1.5px;flex-shrink:0}
 
 /* ── full ── */
 .sec{border-bottom:1px solid var(--border)}
@@ -84,6 +103,9 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .sh .cv{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--faint);flex-shrink:0}
 .sh .cv.cl{border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid var(--faint);border-right:0}
 .sh .t{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:1.2px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* "#2" of two identical cards: outside the title's ellipsis so it always
+   shows; the negative margin turns the 8 px flex gap back into one space */
+.sh .ord{font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:1.2px;color:var(--dim);white-space:nowrap;flex-shrink:0;margin-left:-2px}
 .sh .s{margin-left:auto;font-family:var(--fm);font-size:9px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);flex-shrink:0}
 .hero{display:flex;align-items:center;gap:12px;padding:7px 14px 8px;border-bottom:1px solid var(--border)}
 .hero .hn{font-family:var(--fd);font-size:34px;font-weight:700;line-height:.85;font-variant-numeric:tabular-nums;letter-spacing:-.5px;min-width:56px}
@@ -92,6 +114,9 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .dr{display:grid;grid-template-columns:minmax(0,1fr) 70px 60px;align-items:center;gap:8px;padding:2.5px 14px}
 .dr:nth-child(odd){background:rgba(255,255,255,.014)}
 .dr .n{font-family:var(--fm);font-size:9px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dr .n.nf{display:flex;gap:1ch}
+.dr .nf .nt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dr .nf .ord{flex-shrink:0}
 .dr .v{font-family:var(--fm);font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;color:var(--text)}
 /* Two-column detail grid. Each cell keeps label + value on one line with the
    meter as a hairline underneath, so pairing rows halves the vertical space
@@ -106,7 +131,8 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 /* an odd number of cells leaves a hole in the last row — let it span instead */
 .drgrid .dr:last-child:nth-child(odd){grid-column:1/-1}
 .drgrid .dr .n{font-size:8.5px}
-.drgrid .dr .v{font-size:10px}
+/* a value is one line: in an auto track "105 W" must never break at its space */
+.drgrid .dr .v{font-size:10px;white-space:nowrap}
 .dr.wide{grid-template-columns:minmax(0,1fr) auto}
 .dr.wide .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
 .dr .rowbar{height:4px;background:var(--raised);position:relative;overflow:hidden}
@@ -144,7 +170,12 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .sw[aria-pressed=true] i{transform:translateX(16px);background:var(--acc)}
 .foot .fl{display:flex;flex-direction:column;gap:2px;min-width:0}
 .foot .fl b{font-family:var(--fm);font-size:8.5px;font-weight:700;letter-spacing:.8px;color:var(--text)}
-.foot .fl span{font-family:var(--fm);font-size:7.5px;letter-spacing:.3px;color:var(--faint)}
+/* one line whatever the host's link error says; Settings > DEVICE has it whole */
+.foot .fl span{font-family:var(--fm);font-size:7.5px;letter-spacing:.3px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* twins: the sent GPU's name gives way, its "#n" and the rest of the note do not */
+.foot .fl .split{display:flex;gap:1ch}
+.foot .fl .split .nt{min-width:0}
+.foot .fl .split .ord{flex-shrink:0}
 
 /* ── settings ── */
 .sgrp{padding:9px 14px 10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
@@ -161,9 +192,21 @@ body{color:var(--text);font-family:var(--fb);-webkit-font-smoothing:antialiased;
 .swatches button{appearance:none;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);cursor:pointer;padding:0}
 .swatches button[aria-pressed=true]{border-color:var(--text);box-shadow:0 0 0 2px var(--panel),0 0 0 3px var(--text)}
 .abtn{appearance:none;margin-left:auto;border:1px solid var(--border);border-radius:3px;background:transparent;color:var(--dim);font-family:var(--fm);font-size:7.5px;font-weight:700;letter-spacing:.8px;padding:3px 8px;cursor:pointer}
-.abtn:hover{border-color:var(--acc);color:var(--acc)}
+.abtn:hover{border-color:var(--acc);color:var(--accT)}
 .poll{display:flex;border:1px solid var(--border);border-radius:3px;overflow:hidden;flex-shrink:0}
 .poll button{appearance:none;border:0;background:transparent;color:var(--faint);font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.6px;padding:4px 6px;cursor:pointer}
 .poll button[aria-pressed=true]{background:var(--raised);color:var(--text)}
+/* GPU picker: one choice per line — GPU names do not fit side by side */
+.srow.top{align-items:flex-start}
+.srow.top .sk{padding-top:5px}
+.gpick{display:flex;flex-direction:column;flex:1;min-width:0;border:1px solid var(--border);border-radius:3px;overflow:hidden}
+.gpick button{appearance:none;display:flex;align-items:baseline;gap:8px;width:100%;border:0;border-top:1px solid var(--border);background:transparent;color:var(--faint);font-family:var(--fm);font-size:8px;font-weight:700;letter-spacing:.6px;padding:4px 7px;cursor:pointer;text-align:left}
+.gpick button:first-child{border-top:0}
+.gpick button[aria-pressed=true]{background:var(--raised);color:var(--text);box-shadow:inset 2px 0 0 var(--acc)}
+.gpick .gpn{flex:1;min-width:0;display:flex;align-items:baseline;gap:1ch;white-space:nowrap;overflow:hidden}
+.gpick .gpt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.gpick .ord{flex-shrink:0}
+.gpick .gpm{flex-shrink:0;font-size:7px;font-weight:500;letter-spacing:.5px;color:var(--faint)}
+.srow .sval.swarn{color:var(--warn)}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
