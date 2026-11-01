@@ -148,6 +148,17 @@ does not read the redundant nodes at all. An all-zero table (socket power 0,
 impossible on a running APU) is treated as "no sample yet" and the previous
 good reading is reused.
 
+**Which GPU: one card for every GPU field.** The plugin sends the first
+`/sys/class/drm/cardN`, in numeric order, that amdgpu drives (it has
+`gpu_metrics` or `gpu_busy_percent`), and reads temperature and power from
+**that card's own** `device/hwmon` — never from "an amdgpu hwmon somewhere".
+Load and VRAM used to come from the first card with a metrics table while
+temperature and power came from whichever amdgpu hwmon enumerated last, which
+on a Linux PC with two AMD GPUs mixed one card's load with the other's
+temperature. On the Deck (one APU) both rules land on the same card. There is
+no GPU list or selector here: that is the desktop apps' job
+(`protocol/gpus.md`), and the Deck has one GPU.
+
 ## FPS: Gaming Mode CAN log, without per-game launch options
 
 The open question is answered, and the documented fallback is not needed.
@@ -189,8 +200,8 @@ That config already contains `control=mangohud`, which is what makes
   `steamdeck_hwmon` (Battery Temp, **plus `fan1_input`**), `nvme` (38.8 C),
   `ath11k_hwmon`. The APU is one package, so the `amdgpu` edge sensor is the
   honest CPU/GPU die temperature.
-- GPU = `amdgpu` hwmon + drm `gpu_busy_percent` — **confirmed**, and `amdgpu`
-  also exposes `power1_average`, so GPU wattage works without RAPL.
+- GPU = the card's own `amdgpu` hwmon + drm `gpu_busy_percent` — **confirmed**,
+  and `amdgpu` also exposes `power1_average`, so GPU wattage works without RAPL.
 - **RAPL exists but is root-only** (`energy_uj` is `-r--------`). The plan's
   approach — open the fd while root at startup and retain it across the
   privilege drop — is therefore required, not optional.

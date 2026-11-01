@@ -26,13 +26,41 @@ else
   HELPER="$ROOT/native/mac-sensors/.build/release/manta-sensors"
 fi
 
-rm -rf "$APP"
+# The bundle is assembled, signed and verified in a staging folder and only
+# then moved over the previous one. Built in place, any failed step below -
+# the icon, say, under set -e - left the old good bundle deleted and a
+# half-assembled one in its place: no Info.plist, no icon, no signature.
+STAGE="$ROOT/dist/native/.staging"
+trap 'rm -rf "$STAGE"' EXIT
+rm -rf "$STAGE"
+OUT="$APP"
+APP="$STAGE/Manta Monitor.app"
+
+# Info.plist below names icon.icns. The Electron build's copy is used when
+# there is one; otherwise it is made from build/icon.png (1024 px) with sips
+# and iconutil, which ship with macOS. dist/ is not in git, so a fresh
+# checkout - or a synced copy - has no Electron output, and the bundle used
+# to go out with no icon although Info.plist names one.
+ICNS="$ROOT/dist/mac-universal/Manta Monitor.app/Contents/Resources/icon.icns"
+if [ ! -f "$ICNS" ]; then
+  # sips only warns about a missing input and exits 0
+  [ -f "$ROOT/build/icon.png" ] || { echo "error: no app icon: $ROOT/build/icon.png is missing" >&2; exit 1; }
+  SET="$HOST/.build/icon.iconset"
+  rm -rf "$SET"
+  mkdir -p "$SET"
+  for s in 16 32 128 256 512; do
+    sips -z "$s" "$s" "$ROOT/build/icon.png" --out "$SET/icon_${s}x${s}.png" >/dev/null
+    sips -z "$((s * 2))" "$((s * 2))" "$ROOT/build/icon.png" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  ICNS="$HOST/.build/icon.icns"
+  iconutil -c icns "$SET" -o "$ICNS"
+fi
+
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Manta Monitor"
 cp "$HELPER" "$APP/Contents/Resources/manta-sensors"
 cp -R "$ROOT/ui" "$APP/Contents/Resources/ui"
-[ -f "$ROOT/dist/mac-universal/Manta Monitor.app/Contents/Resources/icon.icns" ] && \
-  cp "$ROOT/dist/mac-universal/Manta Monitor.app/Contents/Resources/icon.icns" "$APP/Contents/Resources/"
+cp "$ICNS" "$APP/Contents/Resources/icon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -43,8 +71,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Manta Monitor</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>0.2.0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
@@ -70,6 +98,12 @@ chmod -R u+rwX,go+rX "$APP"
 codesign --force --timestamp=none --sign - "$APP/Contents/Resources/manta-sensors"
 codesign --force --timestamp=none --sign - "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | sed 's/^/   /'
+
+# Signed and verified: now replace the previous bundle. A rename within
+# dist/native, so the old one is only gone once the new one is complete.
+rm -rf "$OUT"
+mv "$APP" "$OUT"
+APP="$OUT"
 
 echo "-> $APP"
 du -sh "$APP" | awk '{print "   size: "$1}'

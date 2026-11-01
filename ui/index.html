@@ -41,16 +41,8 @@
         </div>
         <div class="wall" id="c-threads"></div>
       </div>
-      <div class="row">
-        <div class="lab">GPU<br>CORE</div>
-        <div>
-          <div class="big"><span class="n" id="c-gpu">—</span><span class="u">%</span></div>
-          <div class="facts"><span class="tpill" id="c-gput">—</span><span>VRAM <b id="c-vram">—</b>/<span id="c-vramtot">—</span></span><span><b id="c-gpuw">—</b> W</span><span id="c-fpsw" hidden>FPS <b id="c-fps">—</b></span></div>
-          <div class="meter"><i id="mt-gpu" style="width:0"></i></div>
-        </div>
-        <svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-gpu-f" class="fA" stroke="none"></path><polyline id="sp-gpu" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>
-      </div>
-      <div class="row">
+      <!-- GPU rows go here: one per GPU, built by panel.js (gpuRowHtml) -->
+      <div class="row" id="c-memrow">
         <div class="lab">MEM<br>USED</div>
         <div>
           <div class="big"><span class="n" id="c-mem">—</span><span class="u">GB</span></div>
@@ -60,7 +52,7 @@
         <svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-mem-f" class="fA" stroke="none"></path><polyline id="sp-mem" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>
       </div>
       <div class="row">
-        <div class="lab" id="c-disklab">DISK<br>—</div>
+        <div class="lab">DISK<br><span id="c-diskdrv">—</span></div>
         <div>
           <div class="big"><span class="n" id="c-disk">—</span><span class="u">MB/S</span></div>
           <div class="facts"><span class="tpill" id="c-diskt">—</span><span id="c-diskcap">—</span><span id="c-smart" class="tagdim">—</span></div>
@@ -69,7 +61,7 @@
         <svg style="width:96px;height:34px;display:block" viewBox="0 0 96 34" preserveAspectRatio="none"><path id="sp-disk-f" class="fA" stroke="none"></path><polyline id="sp-disk" fill="none" stroke="var(--acc)" stroke-width="1.2"></polyline></svg>
       </div>
       <div class="row">
-        <div class="lab" id="c-netlab">NET<br>—</div>
+        <div class="lab">NET<br><span id="c-netif">—</span></div>
         <div>
           <div class="big"><span class="n" id="c-dn">—</span><span class="u" id="c-dnu">MB/S DOWN</span></div>
           <div class="facts"><span>UP <b id="c-up">—</b></span><span id="c-link">—</span></div>
@@ -100,10 +92,12 @@
         <div class="srow"><span class="sk">POLL RATE</span><div class="poll" id="poll" role="group" aria-label="Poll rate"><button data-ms="500" aria-pressed="false">.5S</button><button data-ms="1000" aria-pressed="true">1S</button><button data-ms="2000" aria-pressed="false">2S</button></div></div>
         <div class="srow"><span class="sk">LAUNCH</span><button class="sw" id="sw-login" aria-pressed="false" aria-label="Launch at login"><i></i></button><span class="sval" id="login-note">AT LOGIN · OFF</span></div>
       </div>
-      <div class="sgrp"><span class="sl" id="mb-title">MENU BAR</span>
+      <!-- Hidden by panel.js when the host has no tray (init.tray === false);
+           GRAPH and SCALE are hidden on Linux, whose tray icon is not drawn. -->
+      <div class="sgrp" id="mb-grp"><span class="sl" id="mb-title">MENU BAR</span>
         <div class="srow"><span class="sk">SHOW</span><div class="poll mbm" id="mb-metrics" role="group" aria-label="Menu bar metrics"><button data-m="cpu" aria-pressed="true">CPU</button><button data-m="ram" aria-pressed="false">RAM</button><button data-m="gpu" aria-pressed="false">GPU</button><button data-m="temp" aria-pressed="false">TEMP</button><button data-m="net" aria-pressed="false">NET</button><button data-m="disk" aria-pressed="false">DISK</button><button data-m="bat" aria-pressed="false">BATT</button></div></div>
-        <div class="srow"><span class="sk">GRAPH</span><div class="poll" id="mb-graph" role="group" aria-label="Menu bar graph style"><button data-g="levels" aria-pressed="true">LEVELS</button><button data-g="bars" aria-pressed="false">BARS</button><button data-g="line" aria-pressed="false">LINE</button><button data-g="off" aria-pressed="false">OFF</button></div></div>
-        <div class="srow"><span class="sk">SCALE</span><button class="sw" id="sw-mbticks" aria-pressed="true" aria-label="Quarter scale marks"><i></i></button><span class="sval" id="mbticks-note">25/50/75 MARKS · ON</span></div>
+        <div class="srow" id="mb-graph-row"><span class="sk">GRAPH</span><div class="poll" id="mb-graph" role="group" aria-label="Menu bar graph style"><button data-g="levels" aria-pressed="true">LEVELS</button><button data-g="bars" aria-pressed="false">BARS</button><button data-g="line" aria-pressed="false">LINE</button><button data-g="off" aria-pressed="false">OFF</button></div></div>
+        <div class="srow" id="mb-ticks-row"><span class="sk">SCALE</span><button class="sw" id="sw-mbticks" aria-pressed="true" aria-label="Quarter scale marks"><i></i></button><span class="sval" id="mbticks-note">25/50/75 MARKS · ON</span></div>
         <div class="srow"><span class="sk">VALUES</span><button class="sw" id="sw-mbtext" aria-pressed="true" aria-label="Show numeric values"><i></i></button><span class="sval" id="mbtext-note">NUMBERS · ON</span></div>
         <!-- Reworded per platform in panel.js: the tray behaves differently
              enough on Windows that the macOS wording would be wrong there. -->
@@ -111,6 +105,11 @@
       </div>
       <div class="sgrp"><span class="sl">MANTA LINK</span>
         <div class="srow"><span class="sk">SENDS</span><span class="sval">CPU % · GPU % · RAM % · VRAM % · TEMPS · FPS · 1 HZ</span></div>
+        <!-- The pad has one GPU slot; this picks which GPU fills it
+             (protocol/gpus.md). Built by panel.js, hidden with fewer than 2
+             unless a saved choice is missing (renderGpuPick). -->
+        <div class="srow top" id="gpu-pick-row" hidden><span class="sk">GPU</span><div class="gpick" id="gpu-pick" role="group" aria-label="GPU sent to Manta"></div></div>
+        <div class="srow" id="gpu-pick-miss" hidden><span class="sk"></span><span class="sval swarn" id="gpu-pick-miss-t"></span></div>
         <div class="srow"><span class="sk">TRANSPORT</span><span class="sval">USB WIRED · HID REPORT F1</span></div>
         <div class="srow"><span class="sk">DEVICE</span><span class="sval" id="link-dev">—</span></div>
         <div class="srow"><span class="sk">SENSORS</span><span class="sval" id="sensor-access">—</span><button class="abtn" id="sensor-enable" hidden>ENABLE</button></div>

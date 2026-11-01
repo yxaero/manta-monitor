@@ -8,6 +8,29 @@ when the Manta link is armed; clicking it opens the 392 px panel with COMPACT /
 FULL / SETTINGS views, ported 1:1 from the prototype. The footer switch streams
 telemetry to a wired Manta at 1 Hz.
 
+## Hosts (what ships)
+
+Every host draws the same panel (`ui/`) through the same `window.monitor`
+bridge and sends the same 64-byte frame.
+
+| Platform | Host | Install / build |
+|---|---|---|
+| Windows | `win/` - .NET Framework 4.8, LibreHardwareMonitor, WebView2 | [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md) |
+| macOS | `native/mac-host/` - Swift, WKWebView, menu-bar app; sensors from `native/mac-sensors/` | [INSTALL-MAC.md](INSTALL-MAC.md), [NATIVE-PREVIEW.md](NATIVE-PREVIEW.md) |
+| Linux | `linux/` - Python 3, GTK 3 + WebKit2GTK, sysfs / procfs / hidraw | [INSTALL-LINUX.md](INSTALL-LINUX.md) |
+| Steam Deck | `deck/` - Decky Loader plugin with its own UI | [deck/README.md](deck/README.md) |
+
+Shared contracts, each with golden test files every host is checked against:
+
+- [protocol/sysmon-v1.md](protocol/sysmon-v1.md) - the SYSMON frame
+  (`protocol/test-vectors.json`).
+- [protocol/gpus.md](protocol/gpus.md) - multiple GPUs: the panel lists them
+  all, one is sent to the pad, the first by default
+  (`protocol/gpu-selection-vectors.json`).
+
+The Electron app below (`src/`) is the original implementation. It still
+backs `npm run sim` / `npm run shot` for panel work, but no longer ships.
+
 ## Run
 
 ```powershell
@@ -15,6 +38,7 @@ npm install        # once
 npm start          # real sensors (spawns bundled LibreHardwareMonitor → one UAC prompt)
 npm run sim        # simulated data, no admin needed — testing only, labeled SIM in the UI
 npm run shot       # sim + dump PNGs of all three views, then exit (self-check)
+npm test           # src/manta-link.js and the panel's GPU pick vs the protocol/ golden files
 ```
 
 > If launching from a VSCode terminal: `ELECTRON_RUN_AS_NODE` leaks from the
@@ -95,8 +119,9 @@ Shipping later needs Apple Developer signing + notarization.
 
 ## v1 scope notes
 
-- Windows provider implemented; macOS (IOKit/SMC) and Linux (hwmon//proc)
-  providers slot into `src/sensors/index.js` behind the same snapshot shape.
+- Windows provider implemented; a macOS (IOKit/SMC) provider slots into
+  `src/sensors/index.js` behind the same snapshot shape. Linux is not an
+  Electron provider: it has its own native host in `linux/` (see Hosts).
 - The spawned LibreHardwareMonitor stays running after quit (it is elevated;
   killing it would need another UAC round-trip). Reused on next launch.
 - Tray "glyph row" from the brief is macOS-menu-bar shaped; on Windows a tray

@@ -4,8 +4,8 @@ import IOKit
 
 // Everything src/sensors/mac.js got from `systeminformation`, done directly
 // against Mach and POSIX. The privileged half — temperatures, power, clocks,
-// fan, battery, display FPS — still comes from the manta-sensors helper, which
-// is already validated on hardware and unchanged.
+// the per-GPU list, fan, battery, display FPS — still comes from the
+// manta-sensors helper, which is already validated on hardware.
 
 private func sysctlString(_ name: String) -> String? {
     var size = 0
@@ -27,6 +27,8 @@ private func sysctlInt(_ name: String) -> Int64? {
 
 func r1(_ v: Double?) -> Any { v.map { ($0 * 10).rounded() / 10 } ?? NSNull() }
 func r4(_ v: Double?) -> Any { v.map { ($0 * 1e4).rounded() / 1e4 } ?? NSNull() }
+/// The helper reports clocks in MHz; the panel shows GHz to one place.
+func ghz(_ mhz: Double?) -> Any { mhz.map { (($0 / 100).rounded()) / 10 } ?? NSNull() }
 
 final class Sensors {
     private var prevCPU: [UInt32] = []
@@ -41,8 +43,46 @@ final class Sensors {
     let threadCount: Int
     let memTotal: Double
     let memLine: String
-    let gpuName: String?
+    private let arm: Bool
     private var diskCaps: [DiskInfo]
+
+    /// The mantaGpu setting, normalised (GPUs.normalizeChoice). Resolved
+    /// against the list on every poll, so a change applies on the next one.
+    var gpuChoice: Any = NSNull()
+    /// The last GPU list the helper reported, identity only — see GPUs.rawList.
+    private var lastGpus: [[String: Any]] = []
+
+    /// The readings the last snapshot() was rounded from, for the GPU it
+    /// sends: what MantaLink encodes (protocol/sysmon-v1.md section 3, rule 6).
+    /// The snapshot is rounded for the panel, loads and temperatures to 0.1
+    /// and GB to 0.1; encoding that moved a byte by one at every .x5 (a CPU
+    /// load of 63.46, shown as 63.5, went out as 64) and sent an 8 GB Mac's
+    /// RAM one point off about half the time. Set by the same call as the
+    /// snapshot, so the two are always one sample. Windows keeps the same
+    /// thing as HardwareMonitor.LastTelemetry, Linux as sysmon.wire_frame.
+    private var readings = Readings([:])
+
+    /// What MantaLink.update takes: one sample's readings, in the snapshot's
+    /// shape (Sensors.wire). Only this file can make one, so code elsewhere
+    /// that handed the link the rounded snapshot would not compile; how this
+    /// file makes them is what --selftest-sysmon checks.
+    struct Readings {
+        let values: [String: Any]
+        fileprivate init(_ values: [String: Any]) { self.values = values }
+    }
+
+    /// Readings put in place of the hardware for --selftest-sysmon: the CPU
+    /// tick counters, the used RAM from the VM statistics, and the helper's
+    /// line. Everything after them - rounding for the panel, picking the GPU,
+    /// handing the link its readings - is this class's own code, so the
+    /// selftest checks the frame the app would send, not a copy of the path
+    /// that builds it. nil in the app.
+    struct Fixed {
+        var cpuLoad: Double?
+        var memUsed: Double?
+        var helper: [String: Any]
+    }
+    var fixed: Fixed?
 
     struct DiskInfo {
         let name: String
@@ -55,13 +95,29 @@ final class Sensors {
         threadCount = Int(sysctlInt("hw.logicalcpu") ?? 0)
         let bytes = Double(sysctlInt("hw.memsize") ?? 0)
         memTotal = bytes / 1_073_741_824
-        let arm = (sysctlInt("hw.optional.arm64") ?? 0) == 1
+        arm = (sysctlInt("hw.optional.arm64") ?? 0) == 1
         memLine = "\(Int(memTotal.rounded())) GB\(arm ? " UNIFIED" : "")"
-        gpuName = arm ? cpuName : nil
         diskCaps = Sensors.physicalDisks()
         helper = Helper(path: helperPath)
         helper.start()
     }
+
+    /// For --selftest-sysmon: `fixed` from the first sample on, `memTotal` GB
+    /// of RAM, no helper process and no drives.
+    init(fixed: Fixed, memTotal: Double) {
+        self.fixed = fixed
+        cpuName = ""
+        threadCount = 0
+        self.memTotal = memTotal
+        arm = false
+        memLine = ""
+        diskCaps = []
+        lastDiskScan = .distantFuture
+        helper = Helper(path: nil)
+    }
+
+    /// At quit: ends the helper (Helper.stop).
+    func stop() { helper.stop() }
 
     // ── CPU ──────────────────────────────────────────────────────────────────
     private func cpuTicks() -> [UInt32] {
@@ -76,6 +132,7 @@ final class Sensors {
     }
 
     private func cpuLoad() -> (total: Double?, perCore: [Int]) {
+        if let fixed { return (fixed.cpuLoad, []) }
         let now = cpuTicks()
         defer { prevCPU = now }
         guard !prevCPU.isEmpty, now.count == prevCPU.count, now.count >= 4 else { return (nil, []) }
@@ -97,7 +154,9 @@ final class Sensors {
     }
 
     // ── memory ───────────────────────────────────────────────────────────────
-    private func memory() -> [String: Any] {
+    /// The mem section, rounded for the panel, and the used GB it was rounded
+    /// from (for the pad, see `readings`).
+    private func memory() -> (shown: [String: Any], used: Double?) {
         var stats = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let kr = withUnsafeMutablePointer(to: &stats) {
@@ -109,8 +168,8 @@ final class Sensors {
         host_page_size(mach_host_self(), &page)
         let gb = { (pages: UInt64) in Double(pages) * Double(page) / 1_073_741_824 }
         guard kr == KERN_SUCCESS else {
-            return ["total": r1(memTotal), "used": NSNull(), "cached": NSNull(),
-                    "free": NSNull(), "swapUsed": NSNull(), "swapTotal": NSNull()]
+            return (["total": r1(memTotal), "used": NSNull(), "cached": NSNull(),
+                     "free": NSNull(), "swapUsed": NSNull(), "swapTotal": NSNull()], nil)
         }
         let active = gb(UInt64(stats.active_count))
         let wired = gb(UInt64(stats.wire_count))
@@ -124,15 +183,17 @@ final class Sensors {
         var xsw = xsw_usage()
         var xswSize = MemoryLayout<xsw_usage>.size
         let haveSwap = sysctlbyname("vm.swapusage", &xsw, &xswSize, nil, 0) == 0
-        return [
+        // Activity Monitor's "Memory Used": app memory + wired + compressed
+        var used: Double? = active + wired + compressed
+        if let fixed { used = fixed.memUsed }
+        return ([
             "total": r1(memTotal),
-            // Activity Monitor's "Memory Used": app memory + wired + compressed
-            "used": r1(active + wired + compressed),
+            "used": r1(used),
             "cached": r1(cached),
             "free": r1(free),
             "swapUsed": haveSwap ? r1(Double(xsw.xsu_used) / 1_073_741_824) : NSNull(),
             "swapTotal": haveSwap ? r1(Double(xsw.xsu_total) / 1_073_741_824) : NSNull(),
-        ]
+        ], used)
     }
 
     // ── network ──────────────────────────────────────────────────────────────
@@ -333,9 +394,21 @@ final class Sensors {
     }
 
     // ── snapshot ─────────────────────────────────────────────────────────────
-    func snapshot() -> [String: Any] {
+    /// One poll: the snapshot the panel and the menu bar show, with the
+    /// readings of the same sample handed to `link`. The pad is sent those
+    /// readings, not the snapshot, which is rounded for display
+    /// (protocol/sysmon-v1.md section 3, rule 6). The app's only way to take a
+    /// sample - AppDelegate.tick and --dump call it - and the call
+    /// --selftest-sysmon checks the frame of.
+    func sample(to link: MantaLink?) -> [String: Any] {
+        let snap = snapshot()
+        link?.update(readings)
+        return snap
+    }
+
+    private func snapshot() -> [String: Any] {
         let (load, per) = cpuLoad()
-        let h = helper.latest
+        let h = fixed?.helper ?? helper.latest
         let io = diskThroughput()
         let usedPct = dataVolumeUsedPct()
 
@@ -363,35 +436,47 @@ final class Sensors {
             ])
         }
 
-        let ghz: (Double?) -> Any = { $0.map { (($0 / 100).rounded()) / 10 } ?? NSNull() }
+        // Every GPU for the panel; `gpu` is the one sent to the pad and the
+        // single source for everything that knew one GPU — the menu-bar GPU
+        // metric, host.gpuName, and through g.readings (the same card,
+        // unrounded) the SYSMON encoder — so they cannot disagree.
+        let g = GPUs.section(GPUs.rawList(helper: h, last: &lastGpus, arm: arm, chipName: cpuName),
+                             choice: gpuChoice)
+
         var fps: Any = NSNull()
         if let v = h["displayFps"] as? Double {
             fps = ["value": r1(v), "app": h["fgApp"] ?? NSNull(),
                    "fullscreen": (h["fgFull"] as? Bool) ?? false, "source": "display"]
         }
 
+        let mem = memory()
+        readings = Readings(Sensors.wire(cpuLoad: load, cpuTemp: h["cpuTemp"] as? Double,
+                                         memUsed: mem.used, memTotal: memTotal,
+                                         gpu: g.readings, fps: h["displayFps"] as? Double))
+
         return [
             "simulated": false,
             "lhm": helper.fresh,
             "host": ["name": hostName, "uptime": Date().timeIntervalSince1970 - bootTime(),
-                     "cpuName": cpuName, "gpuName": gpuName ?? NSNull(),
+                     // recomputed every poll: it follows the selection, and an
+                     // Intel Mac's GPU names only arrive with the helper
+                     "cpuName": cpuName, "gpuName": g.gpu["name"] ?? NSNull(),
                      "memLine": memLine, "threadCount": threadCount],
             "cpu": ["load": r1(load), "threads": per,
                     "temp": r1(h["cpuTemp"] as? Double), "power": r1(h["cpuPower"] as? Double),
                     "clock": ghz((h["pcpuClock"] as? Double) ?? (h["ecpuClock"] as? Double)),
                     "pClock": ghz(h["pcpuClock"] as? Double), "eClock": ghz(h["ecpuClock"] as? Double)],
-            "gpu": ["load": r1(h["gpuLoad"] as? Double), "temp": r1(h["gpuTemp"] as? Double),
-                    "hotspot": NSNull(), "power": r1(h["gpuPower"] as? Double),
-                    "clock": ghz(h["gpuClock"] as? Double),
-                    "vramUsed": r1(h["vramUsed"] as? Double), "vramTotal": NSNull()],
-            "mem": memory(),
+            "gpus": g.gpus,
+            "gpu": g.gpu,
+            "gpuSel": g.sel,
+            "mem": mem.shown,
             "disks": disks,
             "net": network(),
             "fps": fps,
             "fans": (h["fanRpm"] as? [Double])?.enumerated().map {
                 ["name": "FAN \($0.offset)", "rpm": $0.element] } ?? [],
             "power": ["system": r1(h["sysPower"] as? Double), "cpu": r1(h["cpuPower"] as? Double),
-                      "gpu": r1(h["gpuPower"] as? Double)],
+                      "gpu": g.gpu["power"] ?? NSNull()],
             "battery": h["batteryPct"] == nil ? NSNull() : [
                 "pct": r1(h["batteryPct"] as? Double), "health": r1(h["batteryHealth"] as? Double),
                 "cycles": h["batteryCycles"] ?? NSNull(), "temp": r1(h["batteryTemp"] as? Double),
@@ -401,6 +486,19 @@ final class Sensors {
                 "minutes": h["batteryMinutes"] ?? NSNull(),
             ],
         ]
+    }
+
+    /// `readings` for one sample: the snapshot's shape, so that
+    /// MantaLink.encodeSysmon reads it the way it reads a golden vector, but
+    /// only the fields bytes 3-9 come from, each as read. `gpu` is
+    /// GPUs.section's readings of the GPU sent. A value not read is null.
+    static func wire(cpuLoad: Double?, cpuTemp: Double?, memUsed: Double?, memTotal: Double?,
+                     gpu: [String: Any], fps: Double?) -> [String: Any] {
+        func v(_ x: Double?) -> Any { x ?? NSNull() }
+        return ["cpu": ["load": v(cpuLoad), "temp": v(cpuTemp)],
+                "mem": ["used": v(memUsed), "total": v(memTotal)],
+                "gpu": gpu,
+                "fps": ["value": v(fps)]]
     }
 
     private func bootTime() -> TimeInterval {

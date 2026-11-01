@@ -3,8 +3,14 @@ import Cocoa
 /// Port of drawTrayIcon() from src/main.js. Same four styles — levels (a fixed
 /// 18pt square of per-metric columns), bars, line, and the Manta M when the
 /// graph is off — the same 17 degree lean, quarter-scale ticks and grey track.
+/// Bars and line are history, one 16pt band per metric, so they grow wider
+/// with each metric added (historyImage).
 enum TrayIcon {
     static let metricOrder = ["cpu", "ram", "gpu", "temp", "net", "disk", "bat"]
+    // TRAY_METRICS[id].label in main.js: the names the hover text uses.
+    static let labels: [String: String] = [
+        "cpu": "CPU", "ram": "RAM", "gpu": "GPU", "temp": "TEMP", "net": "NET", "disk": "DISK", "bat": "BATT",
+    ]
 
     static let accents: [String: NSColor] = [
         "mono": NSColor(srgbRed: 242/255, green: 245/255, blue: 250/255, alpha: 1),
@@ -72,23 +78,41 @@ enum TrayIcon {
         }
     }
 
+    /// One metric's figure as the menu bar text shows it.
+    static func text(_ id: String, _ s: [String: Any]) -> String {
+        func fmt(_ v: Double?, _ suf: String) -> String { v.map { "\(Int($0.rounded()))\(suf)" } ?? "—" }
+        switch id {
+        case "cpu": return fmt(((s["cpu"] as? [String: Any])?["load"]) as? Double, "%")
+        case "gpu": return fmt(((s["gpu"] as? [String: Any])?["load"]) as? Double, "%")
+        case "ram": return fmt(value("ram", s), "%")
+        case "temp": return fmt(((s["cpu"] as? [String: Any])?["temp"]) as? Double, "°")
+        case "bat": return fmt(value("bat", s), "%")
+        case "net", "disk": return fmt(value(id, s), "M")
+        default: return "—"
+        }
+    }
+
     static func title(cfg: Config, snapshot s: [String: Any]) -> String {
-        cfg.metrics.map { id -> String in
-            func fmt(_ v: Double?, _ suf: String) -> String { v.map { "\(Int($0.rounded()))\(suf)" } ?? "—" }
-            switch id {
-            case "cpu": return fmt(((s["cpu"] as? [String: Any])?["load"]) as? Double, "%")
-            case "gpu": return fmt(((s["gpu"] as? [String: Any])?["load"]) as? Double, "%")
-            case "ram": return fmt(value("ram", s), "%")
-            case "temp": return fmt(((s["cpu"] as? [String: Any])?["temp"]) as? Double, "°")
-            case "bat": return fmt(value("bat", s), "%")
-            case "net", "disk": return fmt(value(id, s), "M")
-            default: return "—"
-            }
-        }.joined(separator: " ")
+        cfg.metrics.map { text($0, s) }.joined(separator: " ")
+    }
+
+    /// Hover text for the status item, after updateTray() in main.js: the
+    /// colours alone do not say which column is which, so name them in order.
+    static func tooltip(cfg: Config, snapshot s: [String: Any], link: [String: Any]?) -> String {
+        guard !s.isEmpty else { return "Manta Monitor" }
+        let host = ((s["host"] as? [String: Any])?["name"] as? String).map { " — \($0)" } ?? ""
+        let legend = cfg.metrics.map { "\(labels[$0] ?? $0.uppercased()) \(text($0, s))" }.joined(separator: " · ")
+        let armed = (link?["armed"] as? Bool) ?? false, connected = (link?["connected"] as? Bool) ?? false
+        return "Manta Monitor\(host)\nMENU BAR (left to right): \(legend)\n"
+            + "MANTA \(armed ? (connected ? "ON" : "ON · NO DEVICE") : "OFF")"
     }
 
     static func render(cfg: Config, history: [String: [Double]], snapshot s: [String: Any]) -> NSImage? {
-        if cfg.graph == "off" { return logoImage(accent: cfg.accent) }
+        switch cfg.graph {
+        case "off": return logoImage(accent: cfg.accent)
+        case "bars", "line": return historyImage(cfg: cfg, history: history)
+        default: break
+        }
         let sq = 18.0                                   // points; the bar allows 18
         let img = NSImage(size: NSSize(width: sq, height: sq))
         img.lockFocus()
@@ -148,6 +172,58 @@ enum TrayIcon {
                     p.move(to: .init(x: ox + shear(y), y: sq - y))
                     p.line(to: .init(x: ox + colW + shear(y), y: sq - y))
                     p.stroke()
+                }
+            }
+        }
+        return img
+    }
+
+    /// BARS and LINE, the history styles of drawTrayIcon(): one band per
+    /// metric, 16pt wide with 4pt between, so the item grows with each metric
+    /// (LEVELS stays a fixed square instead). BARS is the last 8 samples as
+    /// 1.5pt columns; LINE the last 16 as a translucent area under a solid
+    /// one-pixel edge. 16pt tall with main.js's margins (TOP 3, BASE 29 at @2x).
+    static func historyImage(cfg: Config, history: [String: [Double]]) -> NSImage {
+        let seg = 16.0, gap = 4.0, h = 16.0
+        let bottom = 1.0, span = 13.0                   // baseline and full scale, points
+        let n = Double(cfg.metrics.count)
+        let img = NSImage(size: NSSize(width: n * seg + (n - 1) * gap, height: h))
+        img.lockFocus()
+        defer { img.unlockFocus() }
+
+        for (i, id) in cfg.metrics.enumerated() {
+            let col = colors[id] ?? cfg.accent
+            let ox = Double(i) * (seg + gap)
+            let raw = history[id] ?? []
+            // throughput is auto-ranged against its own peak; the rest are percent
+            let peak = autoScale.contains(id) ? max(8, raw.max() ?? 8) : 100
+            var vals = raw.suffix(16).map { min(100, max(0, $0 / peak * 100)) }
+            while vals.count < 16 { vals.insert(0, at: 0) }
+
+            if cfg.graph == "line" {
+                let pts = vals.enumerated().map {
+                    NSPoint(x: ox + Double($0.offset) / 15 * seg, y: bottom + $0.element / 100 * span)
+                }
+                let area = NSBezierPath()
+                area.move(to: NSPoint(x: ox, y: bottom))
+                pts.forEach { area.line(to: $0) }
+                area.line(to: NSPoint(x: ox + seg, y: bottom))
+                area.close()
+                col.withAlphaComponent(80 / 255).setFill()
+                area.fill()
+                // the solid edge sits on top of the area, as main.js's cap row
+                let edge = NSBezierPath()
+                edge.lineWidth = 0.5
+                edge.move(to: NSPoint(x: pts[0].x, y: pts[0].y + 0.25))
+                pts.dropFirst().forEach { edge.line(to: NSPoint(x: $0.x, y: $0.y + 0.25)) }
+                col.setStroke()
+                edge.stroke()
+            } else {
+                for (bi, v) in vals.suffix(8).enumerated() {
+                    // at least 2 device pixels, so an idle metric still shows a stub
+                    let px = max(2, (v / 100 * span * 2).rounded())
+                    col.withAlphaComponent(v > 70 ? 1 : 175 / 255).setFill()
+                    NSBezierPath.fill(NSRect(x: ox + Double(bi) * 2, y: bottom, width: 1.5, height: (px + 1) / 2))
                 }
             }
         }

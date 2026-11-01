@@ -1,14 +1,26 @@
 // manta-sensors — tiny privileged-API helper for Manta Monitor on macOS.
 // Prints one NDJSON line per second, e.g.
-//   {"cpuTemp":46.6,"cpuPower":1.1,"pcpuClock":3118,"gpuLoad":12,"gpuPower":9.8}
+//   {"cpuTemp":46.6,"cpuPower":1.1,"pcpuClock":3118,"gpuLoad":12,"gpuPower":9.8,
+//    "gpus":[{"model":"Apple M1","vendor":"apple","integrated":true,"load":12,"power":9.8,"clock":1278}]}
 // Missing values are omitted — the app renders them as "—", never 0.
+//
+// What the pad's frame is made from goes out as read, not rounded: cpuTemp,
+// displayFps, and each GPU's load, temp, vramUsed and vramTotal (and the flat
+// gpu* copies of them). The host rounds what it shows and sends bytes from
+// the readings (protocol/sysmon-v1.md section 3, rule 6); rounding here first
+// moved a byte by one at every .x5 and put a discrete card's VRAM% in 0.1 GB
+// steps. The Electron build's reader rounds for itself.
 //
 // Sources (no root required for any of them):
 //   - temperatures: AppleSMC user client, key enumeration (works across
 //     Intel and Apple Silicon without per-chip key tables)
-//   - GPU utilization + resident memory: IOAccelerator "PerformanceStatistics"
+//   - one entry per GPU: IOAccelerator "PerformanceStatistics", named from
+//     the accelerator or the IOPCIDevice it hangs from
 //   - power and DVFS clocks: IOReport (private, resolved at runtime)
 //   - fan RPM and total system power: AppleSMC
+//
+// `manta-sensors --selftest-gpus` runs the GPU list rules against synthetic
+// Intel-Mac and Apple Silicon registry dictionaries and exits.
 //
 // Verified on an M1 MacBook Pro: CPU 1.05 W idle / 14.87 W loaded, GPU
 // 0.02 W / 9.83 W, P-core 3204 MHz and GPU 1278 MHz at their published peaks.
@@ -16,6 +28,14 @@
 import Foundation
 import IOKit
 import CoreGraphics
+
+/// A line to stderr, dropped when it cannot be written. FileHandle's
+/// write(_:) raises an Objective-C exception on a failed write: run alone
+/// with stderr closed (`2>&-`), the helper aborted at startup on its first
+/// diagnostic line. (The host gives it /dev/null as stderr.)
+func writeStderr(_ text: String) {
+    try? FileHandle.standardError.write(contentsOf: Data(text.utf8))
+}
 
 // ── SMC plumbing (classic AppleSMC user-client layout, 80-byte struct) ───────
 
@@ -193,28 +213,296 @@ func maxTemp(_ smc: SMC, _ keys: [String]) -> Double? {
     return groups.values.max()
 }
 
-// ── GPU utilization + resident memory via IOAccelerator (public IORegistry) ──
+// ── GPUs: one entry per IOAccelerator, in IORegistry order ──────────────────
 // AGXAccelerator on Apple Silicon is a subclass of IOAccelerator, so the same
 // match works on both architectures (verified on M1).
+//
+// Each accelerator is its own entry. This used to fold every accelerator into
+// one max(), which is harmless on Apple Silicon (there is exactly one) but on a
+// dual-GPU Intel MacBook Pro paired the busier card's load with the other
+// card's memory. The order is the matching iterator's, i.e. IORegistry order:
+// protocol/gpus.md makes that macOS's "system order", so entry 0 is what "the
+// first GPU" — the one sent to the pad by default — means on a Mac.
+//
+// On an Intel Mac the accelerator carries no name. model, vendor-id and the
+// VRAM size live on the IOPCIDevice it hangs from, and "model" there is a
+// NUL-terminated byte string (CFData), not a CFString. None of that changes
+// once the driver has published it, so it is kept per accelerator; only
+// PerformanceStatistics is re-read every second — and by key, rather than
+// copying the accelerator's whole property table (SurfaceList, scheduler
+// state) each time as before. "Once published" matters: a hot-plugged eGPU's
+// accelerator can be matched before its framebuffer driver has named the PCI
+// device, and keeping that first read would leave the card "AMD GPU#0" with no
+// VRAM size until it was re-plugged — so the id a saved choice names never
+// appears. An identity is only kept once gpuIdentityComplete says so.
 
-func gpuStats() -> (load: Double?, memBytes: Double?) {
-    var iter: io_iterator_t = 0
-    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iter) == kIOReturnSuccess else { return (nil, nil) }
-    defer { IOObjectRelease(iter) }
-    var load: Double? = nil, mem: Double? = nil
-    var entry = IOIteratorNext(iter)
-    while entry != 0 {
-        defer { IOObjectRelease(entry); entry = IOIteratorNext(iter) }
-        var props: Unmanaged<CFMutableDictionary>?
-        guard IORegistryEntryCreateCFProperties(entry, &props, kCFAllocatorDefault, 0) == kIOReturnSuccess,
-              let dict = props?.takeRetainedValue() as? [String: Any],
-              let stats = dict["PerformanceStatistics"] as? [String: Any] else { continue }
-        for key in ["Device Utilization %", "GPU Activity(%)"] {
-            if let v = stats[key] as? NSNumber { load = max(load ?? 0, v.doubleValue) }
-        }
-        if let v = stats["In use system memory"] as? NSNumber { mem = max(mem ?? 0, v.doubleValue) }
+/// A registry string that may be a CFString or NUL-terminated bytes.
+func registryString(_ v: Any?) -> String? {
+    var s: String? = v as? String
+    if s == nil, let d = v as? Data { s = String(decoding: d.prefix { $0 != 0 }, as: UTF8.self) }
+    guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+    return t
+}
+
+/// A registry integer that may be a CFNumber or little-endian bytes — PCI
+/// "vendor-id" is <02 10 00 00> for AMD; the M1's AGX accelerator carries the
+/// same shape, <6b 10 00 00> (Apple).
+func registryInt(_ v: Any?) -> UInt64? {
+    if let n = v as? NSNumber { return n.uint64Value }
+    guard let d = v as? Data, !d.isEmpty, d.count <= 8 else { return nil }
+    var r: UInt64 = 0
+    for (i, b) in d.enumerated() { r |= UInt64(b) << (8 * UInt64(i)) }
+    return r
+}
+
+func gpuVendor(id: UInt64?, model: String?) -> String {
+    switch (id ?? 0) & 0xffff {
+    case 0x106b: return "apple"
+    case 0x8086: return "intel"
+    case 0x1002, 0x1022: return "amd"
+    case 0x10de: return "nvidia"
+    default: break
     }
-    return (load, mem)
+    let m = (model ?? "").lowercased()
+    if m.hasPrefix("apple") { return "apple" }
+    if m.contains("intel") { return "intel" }
+    if m.contains("amd") || m.contains("radeon") { return "amd" }
+    if m.contains("nvidia") || m.contains("geforce") || m.contains("quadro") { return "nvidia" }
+    return "other"
+}
+
+/// One GPU entry from its accelerator's identity properties, its PCI device's
+/// (nil on Apple Silicon, where the GPU is not a PCI function) and the
+/// accelerator's PerformanceStatistics. Pure, so --selftest-gpus can feed it
+/// Intel-Mac shaped dictionaries on a Mac that has none. Missing values are
+/// omitted, as everywhere in this helper.
+func gpuEntry(accel: [String: Any], pci: [String: Any]?, stats: [String: Any]?) -> [String: Any] {
+    func prop(_ k: String) -> Any? { accel[k] ?? pci?[k] }
+    let model = registryString(accel["model"]) ?? registryString(pci?["model"])
+    let vendor = gpuVendor(id: registryInt(prop("vendor-id")), model: model)
+    // Apple Silicon and Intel graphics share system memory. Everything else
+    // that can appear here — AMD or NVIDIA, built in or an eGPU — has its own.
+    let integrated = vendor == "apple" || vendor == "intel"
+    let label = ["apple": "Apple ", "intel": "Intel ", "amd": "AMD ", "nvidia": "NVIDIA "][vendor] ?? ""
+    var e: [String: Any] = ["model": model ?? label + "GPU", "vendor": vendor, "integrated": integrated]
+
+    let st = stats ?? [:]
+    func num(_ k: String) -> Double? { (st[k] as? NSNumber)?.doubleValue }
+    let gb = 1_073_741_824.0
+    // Two names for the same figure, by driver generation; both are this card.
+    // load, vramUsed, vramTotal and temp feed the pad: as read (see the top).
+    if let l = ["Device Utilization %", "GPU Activity(%)"].compactMap(num).max() { e["load"] = l }
+    if integrated {
+        // Shared memory: what the GPU holds resident is the figure, and there
+        // is no total to set it against — a share of system RAM is not VRAM.
+        if let m = num("In use system memory") { e["vramUsed"] = m / gb }
+    } else {
+        // Not "In use system memory" here: on a discrete card that is the GART
+        // pool in system RAM, and dividing it by the card's VRAM is nonsense.
+        if let u = num("vramUsedBytes") { e["vramUsed"] = u / gb }
+        var total = registryInt(prop("VRAM,totalMB")).map { Double($0) / 1024 }
+            ?? registryInt(prop("VRAM,totalsize")).map { Double($0) / gb }
+        if total == nil, let u = num("vramUsedBytes"), let f = num("vramFreeBytes") { total = (u + f) / gb }
+        if let t = total, t > 0 { e["vramTotal"] = t }
+    }
+    // A discrete card's own driver (AMD's, at least) reports these per card.
+    // They are the only per-card temperature and power an Intel Mac has: the
+    // SMC's GPU sensors are the machine's, see finishGPUList.
+    if let t = num("Temperature(C)"), t > 5, t < 130 { e["temp"] = t }
+    if let p = num("Total Power(W)"), p >= 0, p < 1000 { e["power"] = r1(p)! }
+    if let c = num("Core Clock(MHz)"), c > 0 { e["clock"] = c.rounded() }
+    return e
+}
+
+/// Whether an identity read is final, i.e. safe to keep for the accelerator's
+/// lifetime: it names the card and, for a card with its own memory, sizes it.
+/// A card whose driver never publishes one of those is simply re-read every
+/// poll — a handful of property reads, for that one card.
+func gpuIdentityComplete(accel: [String: Any], pci: [String: Any]?) -> Bool {
+    guard (registryString(accel["model"]) ?? registryString(pci?["model"])) != nil else { return false }
+    let e = gpuEntry(accel: accel, pci: pci, stats: nil)
+    return e["integrated"] as? Bool == true || e["vramTotal"] != nil
+}
+
+/// The SMC's GPU temperature and IOReport's GPU energy and DVFS clock each
+/// describe the machine, not a card. With one GPU that is the same thing, and
+/// it is how the M1 gets its GPU power and clock. With two — a dual-GPU Intel
+/// MacBook Pro, a Mac Pro, an eGPU — nothing says which card the figure
+/// belongs to, so it goes on neither: "—" is honest, a guess is not. A card
+/// whose own driver reported a value keeps it.
+///
+/// Apple Silicon always has exactly one GPU. Should its accelerator ever fail
+/// to match, it is synthesized here so those readings still have a home.
+func finishGPUList(_ list: [[String: Any]], arm: Bool, chip: String,
+                   temp: Double?, power: Double?, clockMHz: Double?) -> [[String: Any]] {
+    var gpus = list
+    if arm && gpus.isEmpty { gpus = [["model": chip, "vendor": "apple", "integrated": true]] }
+    guard gpus.count == 1 else { return gpus }
+    if gpus[0]["temp"] == nil, let v = temp { gpus[0]["temp"] = v }      // as read: feeds the pad
+    if gpus[0]["power"] == nil, let v = power { gpus[0]["power"] = r1(v)! }
+    if gpus[0]["clock"] == nil, let v = clockMHz { gpus[0]["clock"] = v.rounded() }
+    return gpus
+}
+
+final class GPUReader {
+    private static let identityKeys = ["model", "vendor-id", "VRAM,totalMB", "VRAM,totalsize"]
+    /// Complete identity properties per accelerator, by registry entry ID.
+    private var known: [UInt64: (accel: [String: Any], pci: [String: Any]?)] = [:]
+
+    private static func read(_ e: io_registry_entry_t, _ keys: [String]) -> [String: Any] {
+        var d: [String: Any] = [:]
+        for k in keys {
+            if let v = IORegistryEntryCreateCFProperty(e, k as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() { d[k] = v }
+        }
+        return d
+    }
+
+    /// The IOPCIDevice's identity properties for an accelerator, if it hangs
+    /// from one. It is the direct provider on Intel Macs; a few levels are
+    /// walked in case a driver interposes a nub. Apple Silicon finds none.
+    private static func pciProps(_ e: io_registry_entry_t) -> [String: Any]? {
+        var cur = e
+        IOObjectRetain(cur)
+        defer { IOObjectRelease(cur) }
+        for _ in 0..<4 {
+            var parent: io_registry_entry_t = 0
+            guard IORegistryEntryGetParentEntry(cur, kIOServicePlane, &parent) == KERN_SUCCESS else { return nil }
+            IOObjectRelease(cur)
+            cur = parent
+            if IOObjectConformsTo(cur, "IOPCIDevice") != 0 { return read(cur, identityKeys) }
+        }
+        return nil
+    }
+
+    func sample() -> [[String: Any]] {
+        var iter: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iter) == kIOReturnSuccess else { return [] }
+        defer { IOObjectRelease(iter) }
+        var out: [[String: Any]] = []
+        var seen = Set<UInt64>()
+        var entry = IOIteratorNext(iter)
+        while entry != 0 {
+            defer { IOObjectRelease(entry); entry = IOIteratorNext(iter) }
+            // Without an entry ID there is no key that is this card's alone —
+            // 0 would hand every such accelerator one shared identity — so it
+            // is read fresh each poll instead.
+            var rid: UInt64 = 0
+            let keyed = IORegistryEntryGetRegistryEntryID(entry, &rid) == KERN_SUCCESS
+            if keyed { seen.insert(rid) }
+            let id: (accel: [String: Any], pci: [String: Any]?)
+            if keyed, let k = known[rid] { id = k } else {
+                id = (GPUReader.read(entry, GPUReader.identityKeys), GPUReader.pciProps(entry))
+                if keyed && gpuIdentityComplete(accel: id.accel, pci: id.pci) { known[rid] = id }
+            }
+            let stats = IORegistryEntryCreateCFProperty(entry, "PerformanceStatistics" as CFString,
+                                                        kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+            out.append(gpuEntry(accel: id.accel, pci: id.pci, stats: stats))
+        }
+        // an unplugged eGPU must not keep its identity cached forever
+        known = known.filter { seen.contains($0.key) }
+        return out
+    }
+}
+
+/// --selftest-gpus: the rules above on registry dictionaries shaped like the
+/// Macs this M1 cannot stand in for. PASS/FAIL per case; exit status is the
+/// verdict.
+func gpuSelfTest() -> Bool {
+    var pass = 0, fail = 0
+    func check(_ name: String, _ ok: Bool) {
+        if ok { pass += 1; print("  PASS \(name)") } else { fail += 1; print("  FAIL \(name)") }
+    }
+    func bytes(_ s: String) -> Data { Data(s.utf8) + Data([0]) }
+    func le(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+    func d(_ e: [String: Any], _ k: String) -> Double? { e[k] as? Double }
+    let gib = 1_073_741_824.0
+
+    // Apple Silicon, as ioreg shows the M1's AGXAcceleratorG13G
+    let m1 = gpuEntry(accel: ["model": "Apple M1", "vendor-id": le(0x106b)], pci: nil,
+                      stats: ["Device Utilization %": 12, "Renderer Utilization %": 11,
+                              "In use system memory": 30179328])
+    check("M1: name, vendor apple, integrated",
+          m1["model"] as? String == "Apple M1" && m1["vendor"] as? String == "apple" && m1["integrated"] as? Bool == true)
+    check("M1: load, shared memory used (as read, 28.8 MiB), no VRAM total",
+          d(m1, "load") == 12 && d(m1, "vramUsed") == 30179328 / gib && m1["vramTotal"] == nil)
+    let m1f = finishGPUList([m1], arm: true, chip: "Apple M1", temp: nil, power: 9.83, clockMHz: 1278.4)
+    check("M1: IOReport power and clock land on the one GPU",
+          m1f.count == 1 && d(m1f[0], "power") == 9.8 && d(m1f[0], "clock") == 1278 && m1f[0]["temp"] == nil)
+    let synth = finishGPUList([], arm: true, chip: "Apple M1 Pro", temp: nil, power: 1.2, clockMHz: nil)
+    check("Apple Silicon with no accelerator match still has exactly one GPU",
+          synth.count == 1 && synth[0]["model"] as? String == "Apple M1 Pro" && d(synth[0], "power") == 1.2)
+    check("Intel Mac with no accelerator match has no GPU",
+          finishGPUList([], arm: false, chip: "Intel(R) Core(TM) i9", temp: 60, power: nil, clockMHz: nil).isEmpty)
+
+    // Dual-GPU Intel MacBook Pro: names and vendor live on the IOPCIDevice, as bytes
+    let igpu = gpuEntry(accel: [:], pci: ["model": bytes("Intel UHD Graphics 630"), "vendor-id": le(0x8086),
+                                          "VRAM,totalMB": 1536],
+                        stats: ["Device Utilization %": 5, "In use system memory": 512 * 1_048_576])
+    let amd = gpuEntry(accel: [:], pci: ["model": bytes("AMD Radeon Pro 5500M"), "vendor-id": le(0x1002),
+                                         "VRAM,totalMB": 4096],
+                       stats: ["Device Utilization %": 40, "GPU Activity(%)": 38,
+                               "vramUsedBytes": gib, "vramFreeBytes": 3 * gib, "In use system memory": 2 * gib,
+                               "Temperature(C)": 61, "Total Power(W)": 22, "Core Clock(MHz)": 1300])
+    check("Intel IGPU: name from PCI bytes, vendor intel, integrated, no VRAM total",
+          igpu["model"] as? String == "Intel UHD Graphics 630" && igpu["vendor"] as? String == "intel"
+            && igpu["integrated"] as? Bool == true && igpu["vramTotal"] == nil && d(igpu, "vramUsed") == 0.5)
+    check("AMD dGPU: name, vendor amd, discrete, VRAM 1.0 of 4.0 GB (not the GART pool)",
+          amd["model"] as? String == "AMD Radeon Pro 5500M" && amd["vendor"] as? String == "amd"
+            && amd["integrated"] as? Bool == false && d(amd, "vramUsed") == 1 && d(amd, "vramTotal") == 4)
+    check("AMD dGPU: its own load, temperature, power and clock",
+          d(amd, "load") == 40 && d(amd, "temp") == 61 && d(amd, "power") == 22 && d(amd, "clock") == 1300)
+    let dual = finishGPUList([igpu, amd], arm: false, chip: "", temp: 70, power: 15, clockMHz: 900)
+    check("two GPUs: the SMC's machine-wide GPU temperature goes on neither card",
+          dual.count == 2 && dual[0]["temp"] == nil && dual[0]["power"] == nil && dual[0]["clock"] == nil
+            && d(dual[1], "temp") == 61 && d(dual[1], "power") == 22)
+    let single = finishGPUList([igpu], arm: false, chip: "", temp: 55.04, power: nil, clockMHz: nil)
+    check("one Intel GPU: the SMC GPU temperature is its, as read", d(single[0], "temp") == 55.04)
+
+    // What the pad's frame is made from goes out as read; the host rounds
+    // what it shows (protocol/sysmon-v1.md section 3, rule 6). Power is
+    // display-only and still rounded here.
+    let asRead = gpuEntry(accel: [:], pci: ["model": bytes("AMD Radeon Pro W5700X"), "vendor-id": le(0x1002),
+                                            "VRAM,totalMB": 8192],
+                          stats: ["Device Utilization %": 63.46, "vramUsedBytes": 960 * 1_048_576,
+                                  "Temperature(C)": 44.46, "Total Power(W)": 88.04])
+    check("pad inputs not rounded: load 63.46, VRAM 0.9375 of 8 GB, temp 44.46 (power 88.0)",
+          d(asRead, "load") == 63.46 && d(asRead, "vramUsed") == 0.9375 && d(asRead, "vramTotal") == 8
+            && d(asRead, "temp") == 44.46 && d(asRead, "power") == 88)
+
+    // Two identical cards (Mac Pro): two entries, same name; the host numbers them
+    let w = ["model": bytes("AMD Radeon Pro W5700X"), "vendor-id": le(0x1002)] as [String: Any]
+    let pair = [gpuEntry(accel: [:], pci: w, stats: ["vramUsedBytes": 2 * gib, "vramFreeBytes": 14 * gib]),
+                gpuEntry(accel: [:], pci: w, stats: nil)]
+    check("identical cards: both listed under the same name",
+          pair.map { $0["model"] as? String ?? "" } == ["AMD Radeon Pro W5700X", "AMD Radeon Pro W5700X"])
+    check("VRAM total from used + free when the PCI device has no size",
+          d(pair[0], "vramTotal") == 16 && pair[1]["vramTotal"] == nil && pair[1]["load"] == nil)
+
+    // Nothing to go on
+    let bare = gpuEntry(accel: [:], pci: nil, stats: nil)
+    check("no name, no vendor id: 'GPU', vendor other, no readings",
+          bare["model"] as? String == "GPU" && bare["vendor"] as? String == "other" && bare["load"] == nil)
+    let nameless = gpuEntry(accel: [:], pci: ["vendor-id": le(0x10de)], stats: nil)
+    check("no name but a vendor id: 'NVIDIA GPU'", nameless["model"] as? String == "NVIDIA GPU")
+    check("a driver reporting 0 C has no temperature",
+          gpuEntry(accel: [:], pci: nil, stats: ["Temperature(C)": 0])["temp"] == nil)
+
+    // Which identity reads are kept: a hot-plugged eGPU read before its driver
+    // has named it must be read again, not remembered as "AMD GPU"
+    check("identity kept: M1 accelerator, named Intel IGPU, named and sized AMD card",
+          gpuIdentityComplete(accel: ["model": "Apple M1", "vendor-id": le(0x106b)], pci: nil)
+            && gpuIdentityComplete(accel: [:], pci: ["model": bytes("Intel UHD Graphics 630"), "vendor-id": le(0x8086)])
+            && gpuIdentityComplete(accel: [:], pci: ["model": bytes("AMD Radeon RX 6800 XT"),
+                                                     "vendor-id": le(0x1002), "VRAM,totalMB": 16384]))
+    check("identity re-read: no name yet, a NUL-only name, a discrete card not yet sized",
+          !gpuIdentityComplete(accel: [:], pci: ["vendor-id": le(0x1002)])
+            && !gpuIdentityComplete(accel: [:], pci: nil)
+            && !gpuIdentityComplete(accel: [:], pci: ["model": Data([0]), "vendor-id": le(0x1002)])
+            && !gpuIdentityComplete(accel: [:], pci: ["model": bytes("AMD Radeon RX 6800 XT"), "vendor-id": le(0x1002)]))
+
+    print(fail == 0 ? "\ngpu selftest passed: \(pass)/\(pass)" : "\ngpu selftest FAILED: \(fail) of \(pass + fail)")
+    return fail == 0
 }
 
 // ── IOReport: power and DVFS clocks ─────────────────────────────────────────
@@ -339,9 +627,7 @@ final class IOReportSampler {
         // correctness first; these are private and may move.
         guard let all = scoped ?? copyAll(0, 0)?.takeRetainedValue() else { return nil }
         let nch = ((all as NSDictionary)["IOReportChannels"] as? [Any])?.count ?? -1
-        FileHandle.standardError.write(
-            "manta-sensors: ioreport channels=\(nch)\(scoped == nil ? " (unscoped)" : "")\n"
-                .data(using: .utf8)!)
+        writeStderr("manta-sensors: ioreport channels=\(nch)\(scoped == nil ? " (unscoped)" : "")\n")
         var out: Unmanaged<CFMutableDictionary>?
         guard let s = createSub(nil, all, &out, 0, nil) else { return nil }
         sub = s
@@ -544,10 +830,34 @@ func foregroundApp() -> (name: String, fullscreen: Bool)? {
 
 setbuf(stdout, nil)   // line-latency output through pipes
 
+if CommandLine.arguments.contains("--selftest-gpus") { exit(gpuSelfTest() ? 0 : 1) }
+
+// Leave with whoever started us. A healthy helper dies of SIGPIPE on its next
+// line once the host's end of the pipe is gone, but one stuck in an IOKit or
+// SMC call never writes that line and ran on as an orphan until logout. The
+// native host stops it at a normal quit (Helper.stop); this covers a host
+// that crashed, was force-quit or killed. The watch runs on a dispatch
+// thread, so a stuck main loop does not hold it up, and it calls _exit, not
+// exit: no atexit handler or stdio lock that loop may hold can stall it.
+let parentPid = getppid()
+let parentWatch = DispatchSource.makeProcessSource(identifier: parentPid, eventMask: .exit, queue: .global())
+parentWatch.setEventHandler { _exit(0) }
+parentWatch.resume()
+if getppid() != parentPid { _exit(0) }   // the parent was gone before the watch was armed
+
 let smc = SMC()
 let tempKeys = smc.map(discoverTempKeys) ?? (cpu: [], gpu: [])
 let report = IOReportSampler()
 let displayFps = DisplayFPS()
+let gpuReader = GPUReader()
+// Names the synthesized Apple Silicon GPU, should the accelerator not match.
+let chipName: String = {
+    var size = 0
+    guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return "Apple GPU" }
+    var buf = [CChar](repeating: 0, count: size)
+    guard sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0) == 0 else { return "Apple GPU" }
+    return String(cString: buf)
+}()
 
 // Fan and total-system-power keys, present only on some models (the M1 Air has
 // no fan at all). Probed once; absent keys simply never appear in the output.
@@ -560,10 +870,9 @@ let sysPowerKey: String? = {
     return ["PSTR", "PHPS", "PDTR"].first { (smc.readNumber(key: $0) ?? 0) > 0.1 }
 }()
 
-FileHandle.standardError.write(
-    ("manta-sensors: \(tempKeys.cpu.count) cpu / \(tempKeys.gpu.count) gpu temp keys, "
-     + "ioreport=\(report != nil ? "yes" : "no"), fans=\(fanKeys.count), "
-     + "syspower=\(sysPowerKey ?? "none"), fps=\(displayFps != nil ? "yes" : "no")\n").data(using: .utf8)!)
+writeStderr("manta-sensors: \(tempKeys.cpu.count) cpu / \(tempKeys.gpu.count) gpu temp keys, "
+            + "ioreport=\(report != nil ? "yes" : "no"), fans=\(fanKeys.count), "
+            + "syspower=\(sysPowerKey ?? "none"), fps=\(displayFps != nil ? "yes" : "no")\n")
 
 func r1(_ v: Double?) -> Double? { v.map { ($0 * 10).rounded() / 10 } }
 
@@ -571,33 +880,51 @@ func r1(_ v: Double?) -> Double? { v.map { ($0 * 10).rounded() / 10 } }
 // sample, so on the very first pass there is nothing to difference and those
 // five fields were simply absent from line 1 — every consumer's opening reading
 // arrived with no CPU power, no GPU power and no clocks at all.
+//
+// Each pass runs in its own autorelease pool. This loop is the main thread
+// with no run loop, so nothing ever drained the Foundation/CF objects a sample
+// autoreleases (IOKit property dictionaries, the window list, the JSON data):
+// the helper grew by about 4 KB a sample, some 300 MB a day, for as long as
+// the app ran.
 while true {
     Thread.sleep(forTimeInterval: 1.0)
-    var out: [String: Any] = [:]
-    if let smc = smc {
-        if let t = maxTemp(smc, tempKeys.cpu) { out["cpuTemp"] = r1(t)! }
-        if let t = maxTemp(smc, tempKeys.gpu) { out["gpuTemp"] = r1(t)! }
-        var rpms: [Double] = []
-        for k in fanKeys { if let v = smc.readNumber(key: k), v >= 0 { rpms.append(v.rounded()) } }
-        if !rpms.isEmpty { out["fanRpm"] = rpms }
-        if let k = sysPowerKey, let v = smc.readNumber(key: k), v > 0 { out["sysPower"] = r1(v)! }
-    }
-    let g = gpuStats()
-    if let u = g.load { out["gpuLoad"] = r1(u)! }
-    if let m = g.memBytes { out["vramUsed"] = r1(m / 1_073_741_824)! }
-    if let rep = report?.sample() {
-        if let v = r1(rep.cpuPower) { out["cpuPower"] = v }
-        if let v = r1(rep.gpuPower) { out["gpuPower"] = v }
-        if let v = rep.eClock { out["ecpuClock"] = v.rounded() }
-        if let v = rep.pClock { out["pcpuClock"] = v.rounded() }
-        if let v = rep.gClock { out["gpuClock"] = v.rounded() }
-    }
-    if let f = displayFps?.sample() { out["displayFps"] = (f * 10).rounded() / 10 }
-    if let fg = foregroundApp() { out["fgApp"] = fg.name; out["fgFull"] = fg.fullscreen }
-    if let c = memCachedGB() { out["memCached"] = r1(c)! }
-    for (k, v) in batteryInfo() { out[k] = v }
-    if let data = try? JSONSerialization.data(withJSONObject: out),
-       let line = String(data: data, encoding: .utf8) {
-        print(line)
+    autoreleasepool {
+        var out: [String: Any] = [:]
+        var smcGpuTemp: Double? = nil
+        if let smc = smc {
+            // cpuTemp and displayFps feed the pad: as read (see the top)
+            if let t = maxTemp(smc, tempKeys.cpu) { out["cpuTemp"] = t }
+            smcGpuTemp = maxTemp(smc, tempKeys.gpu)
+            var rpms: [Double] = []
+            for k in fanKeys { if let v = smc.readNumber(key: k), v >= 0 { rpms.append(v.rounded()) } }
+            if !rpms.isEmpty { out["fanRpm"] = rpms }
+            if let k = sysPowerKey, let v = smc.readNumber(key: k), v > 0 { out["sysPower"] = r1(v)! }
+        }
+        let rep = report?.sample()
+        if let rep {
+            if let v = r1(rep.cpuPower) { out["cpuPower"] = v }
+            if let v = rep.eClock { out["ecpuClock"] = v.rounded() }
+            if let v = rep.pClock { out["pcpuClock"] = v.rounded() }
+        }
+        let gpus = finishGPUList(gpuReader.sample(), arm: ARM, chip: chipName,
+                                 temp: smcGpuTemp, power: rep?.gpuPower, clockMHz: rep?.gClock)
+        out["gpus"] = gpus
+        // The flat gpu* keys stay for src/sensors/mac.js, the Electron build's
+        // reader, which knows one GPU. They are gpus[0] — the first GPU, the same
+        // default the native host sends — rather than the old max across cards.
+        if let g = gpus.first {
+            for (flat, key) in [("gpuLoad", "load"), ("gpuTemp", "temp"), ("gpuPower", "power"),
+                                ("gpuClock", "clock"), ("vramUsed", "vramUsed")] {
+                if let v = g[key] { out[flat] = v }
+            }
+        }
+        if let f = displayFps?.sample() { out["displayFps"] = f }
+        if let fg = foregroundApp() { out["fgApp"] = fg.name; out["fgFull"] = fg.fullscreen }
+        if let c = memCachedGB() { out["memCached"] = r1(c)! }
+        for (k, v) in batteryInfo() { out[k] = v }
+        if let data = try? JSONSerialization.data(withJSONObject: out),
+           let line = String(data: data, encoding: .utf8) {
+            print(line)
+        }
     }
 }

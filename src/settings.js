@@ -17,6 +17,9 @@ const DEFAULTS = {
   // Numbers, e.g. 6708 / 2099 for 0x1A34 / 0x0833. null = all factory IDs.
   mantaVid: null,
   mantaPid: null,
+  // GPU sent to the Manta (protocol/gpus.md): null = auto, the first GPU;
+  // else {id, name}.
+  mantaGpu: null,
   // Menu-bar appearance. `metrics` is an ordered subset of the ids in
   // TRAY_METRICS (src/main.js); each one draws its own mini graph.
   menubar: {

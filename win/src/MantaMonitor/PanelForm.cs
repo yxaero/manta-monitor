@@ -32,12 +32,29 @@ namespace MantaMonitor
         private const int Radius = 10;       // .drop border-radius
         private const int NotchCss = 11;     // .notch width/height before rotation
 
+        /// <summary>
+        /// How much shorter than the screen's work area the window stays, in
+        /// CSS px - the same 40 the macOS (visibleFrame) and Linux (workarea)
+        /// hosts leave.
+        /// </summary>
+        private const int ScreenGapCss = 40;
+
         private readonly WebView2 _web = new WebView2();
         private Bridge _bridge;
+        private Color _backdrop = Color.FromArgb(0x04, 0x24, 0x4F);   // oceanic --panel, see SetBase
         private int _notchX = PanelWidth / 2;
         private bool _notchTop = true;
-        private int _contentHeight = 480;
-        private int _contentHeightCss = 456;
+
+        /// <summary>What the page last asked for (CSS px), before the screen limit.</summary>
+        private int _requestedCss = 480;
+        /// <summary>The height actually applied (CSS px): the request, within the screen.</summary>
+        private int _contentHeightCss = 480;
+
+        // Where PlaceNear last anchored the panel, so a height or scale change
+        // while it is open can re-anchor it instead of letting it grow off the
+        // screen. Device px, like everything WinForms hands out here.
+        private bool _anchored;
+        private Rectangle _trayBounds, _trayWorkArea;
 
         public event Action Deactivated2;
 
@@ -79,8 +96,15 @@ namespace MantaMonitor
                         _scale = dpr;
                         Log.Info("panel scale -> " + dpr.ToString("0.###") + " (devicePixelRatio)");
                         Width = Px(PanelWidth + SideMargin * 2);
-                        Height = Px((_contentHeightCss) + 24);
-                        ApplyRegion();
+                        // Exactly the page's last height, rescaled - nothing
+                        // added. This used to be _contentHeightCss + 24, which
+                        // at any scale but 100% opened the window 24 CSS px
+                        // taller than the card (814 device px for a 627 px
+                        // compact view at 125%): the clip region then showed
+                        // a dark strip under the card, and since the page only
+                        // re-reports a height that moved, it stayed until a
+                        // mode switch. See SetContentHeight.
+                        ApplyHeight(true);
                     }
                 }
             }
@@ -93,9 +117,9 @@ namespace MantaMonitor
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(2, 29, 72);   // oceanic bg, behind the card
+            BackColor = _backdrop;
             Width = Px(PanelWidth + SideMargin * 2);
-            Height = _contentHeight;
+            Height = Px(_contentHeightCss);
             KeyPreview = true;
 
             _web.Dock = DockStyle.Fill;
@@ -146,8 +170,14 @@ namespace MantaMonitor
 
             c.WebMessageReceived += (s, e) => _bridge.Handle(e.WebMessageAsJson);
 
-            _web.DefaultBackgroundColor = Color.FromArgb(2, 29, 72);
-            c.NavigationCompleted += async (s2, e2) => await SyncScaleAsync();
+            _web.DefaultBackgroundColor = _backdrop;
+            c.NavigationCompleted += async (s2, e2) =>
+            {
+                await SyncScaleAsync();
+                // A region set before the page existed told it nothing, and
+                // a scale that did not change re-applies nothing.
+                PostCardHeight();
+            };
             c.Navigate("https://manta.ui/index.html");
         }
 
@@ -181,6 +211,29 @@ namespace MantaMonitor
                 "Content-Type: " + Payload.Mime(rel) + "\r\nCache-Control: no-cache");
         }
 
+        /// <summary>
+        /// The colour behind the page, for the theme's base: its --panel.
+        ///
+        /// The region takes in a few pixels the page leaves bare - the half of
+        /// the notch that pokes out past the card, and the anti-aliased rim of
+        /// the rounded corners - and this is what fills them. The card has no
+        /// border any more (its outline read as a light frame round the panel),
+        /// so with the old fixed oceanic background those pixels drew a dark
+        /// rim round a BLACK or WHITE card. In the card's own colour they are
+        /// part of it.
+        /// </summary>
+        public void SetBase(string themeBase)
+        {
+            switch (themeBase)
+            {
+                case "black": _backdrop = Color.FromArgb(0x15, 0x15, 0x15); break;
+                case "white": _backdrop = Color.FromArgb(0xE7, 0xE6, 0xE1); break;
+                default:      _backdrop = Color.FromArgb(0x04, 0x24, 0x4F); break;
+            }
+            BackColor = _backdrop;
+            if (_web.CoreWebView2 != null) _web.DefaultBackgroundColor = _backdrop;
+        }
+
         public void Post(string json) => _web.CoreWebView2?.PostWebMessageAsJson(json);
 
         public Task<string> EvalAsync(string js) => _web.CoreWebView2.ExecuteScriptAsync(js);
@@ -188,16 +241,71 @@ namespace MantaMonitor
         /// <summary>Content asked for a new height (ui/panel.js reportHeight).</summary>
         public void SetContentHeight(int cssHeight)
         {
-            // What panel.js reports is already the WHOLE window: its formula is
-            // 9 + head + view + foot + 14, which is the card plus both of
-            // .drop's margins. Adding anything on top made the window taller
+            // What panel.js reports is already the WHOLE window: the card it
+            // measures plus .drop's margins (9 + 12), read from the page's own
+            // layout. Adding anything on top made the window taller
             // than the card the page paints, and the clip region then exposed
             // that strip as a bare white box hanging under the panel.
-            _contentHeightCss = Math.Max(120, Math.Min(720, cssHeight));
+            _requestedCss = cssHeight;
+            ApplyHeight(false);
+        }
+
+        /// <summary>
+        /// The tallest the window may be, in CSS px: the work area less
+        /// ScreenGapCss, as on macOS and Linux.
+        ///
+        /// This was a fixed 720. Milestone 2's GPU picker took Settings past
+        /// it on any machine with two or more GPUs (751 px on a three-GPU box
+        /// with the admin banner), so Settings scrolled and pushed SENSORS -
+        /// the ENABLE button the banner points at - below the fold, while the
+        /// other hosts, which clamp to the screen, showed it whole.
+        /// </summary>
+        private int MaxCssHeight(Rectangle workArea) =>
+            Math.Max(120, (int)Math.Floor(workArea.Height / _scale) - ScreenGapCss);
+
+        /// <summary>The work area the panel is (or, unpinned, will open) in.</summary>
+        private Rectangle CurrentWorkArea()
+        {
+            if (_anchored && !IsPinned) return _trayWorkArea;
+            try { return Screen.FromHandle(Handle).WorkingArea; }
+            catch { return Screen.PrimaryScreen.WorkingArea; }
+        }
+
+        /// <summary>
+        /// Size the window to the page's last request, within the screen, and
+        /// keep an open panel where it belongs.
+        ///
+        /// The window used to grow and shrink from its top edge only. Opened
+        /// above a bottom taskbar - every ordinary Windows setup - that pushed
+        /// the card's bottom under the taskbar and off the screen whenever it
+        /// grew while open: compact to full or to Settings, or the startup
+        /// panel of --show-panel, which is placed before the page has reported
+        /// a height (measured: placed at 480 px, then 814 px tall, its bottom
+        /// at y = 2446 on a 2160 px screen). Now an unpinned panel is put back
+        /// at the tray, so above it the bottom edge holds and below it the top
+        /// does (the Linux host does the same), and a pinned one is kept on
+        /// its screen.
+        /// </summary>
+        private void ApplyHeight(bool rescaled)
+        {
+            _contentHeightCss = Math.Max(120, Math.Min(MaxCssHeight(CurrentWorkArea()), _requestedCss));
             int h = Px(_contentHeightCss);
-            if (h == Height) return;
-            _contentHeight = h;
+            // Same window, but the request may have crossed the screen limit,
+            // which changes the card's max-height.
+            if (h == Height && !rescaled) { PostCardHeight(); return; }
             Height = h;
+
+            // Not mid-drag: the panel is following the cursor and is about to
+            // be pinned wherever it lands.
+            if (Visible && !IsPinned && _anchored && !IsMoving)
+            {
+                PlaceAtTray();
+                // Only a new scale moves the notch in CSS terms; a height
+                // change leaves x, and so the notch, where it was.
+                if (rescaled) PostPlacement();
+                return;
+            }
+            if (Visible && IsPinned) ClampToScreen();
             ApplyRegion();
         }
 
@@ -207,6 +315,22 @@ namespace MantaMonitor
             // from the tray must not yank it back down to the corner.
             if (IsPinned) { PostPlacement(); return; }
 
+            _trayBounds = trayBounds;
+            _trayWorkArea = workArea;
+            _anchored = true;
+            // The limit is the screen it is opening on, which may not be the
+            // one it was last on.
+            _contentHeightCss = Math.Max(120, Math.Min(MaxCssHeight(workArea), _requestedCss));
+            Height = Px(_contentHeightCss);
+            PlaceAtTray();
+            PostPlacement();
+        }
+
+        /// <summary>Position an unpinned panel against the tray it was last opened from.</summary>
+        private void PlaceAtTray()
+        {
+            var trayBounds = _trayBounds;
+            var workArea = _trayWorkArea;
             int cx = trayBounds.X + trayBounds.Width / 2;
             int x = Math.Max(workArea.Left, Math.Min(cx - Width + Px(60), workArea.Right - Width));
             _notchTop = trayBounds.Y < workArea.Y + workArea.Height / 2;
@@ -214,13 +338,12 @@ namespace MantaMonitor
             Location = new Point(x, Math.Max(workArea.Top, y));
             _notchX = Math.Max(Px(SideMargin + 20), Math.Min(Width - Px(SideMargin + 20), cx - x));
             ApplyRegion();
-            PostPlacement();
         }
 
         /// <summary>
         /// Clip the window to the card the page draws, plus a small box where
-        /// the CSS notch pokes out. Note this trades away .drop's soft
-        /// box-shadow: a GDI region is 1-bit, so the edge is hard.
+        /// the CSS notch pokes out. A GDI region is 1-bit, so the edge is
+        /// hard; the card has no border or shadow for it to cut through.
         /// </summary>
         private void ApplyRegion()
         {
@@ -286,6 +409,62 @@ namespace MantaMonitor
                 Region?.Dispose();
                 Region = new Region(gp);
             }
+            PostCardHeight();
+        }
+
+        /// <summary>
+        /// Make the page's card end on the region's last card row.
+        ///
+        /// panel.js reportHeight() asks for whole CSS px, rounded up, and the
+        /// card is laid out at fractional px, so a card left to its content
+        /// stopped up to 1 CSS px short of the region. When its bottom fell in
+        /// the upper part of a device pixel (Settings at 125 %: 735.5 CSS =
+        /// row 919.375, snapped to 919) the region's last card row was bare
+        /// page and showed the backdrop (SetBase): a 1-device-pixel line of
+        /// --panel under the --panelHi footer, and 25-34 --panel pixels on
+        /// each bottom corner, whose arcs sat above the region's.
+        ///
+        /// So the card gets a min-height that ends it exactly where the region
+        /// does; .pbody (flex:1) takes the fraction, and reportHeight, which
+        /// measures the parts and not the card, asks for the same height.
+        /// The height comes from here rather than from 100vh in a host
+        /// stylesheet: when the window's device height is not a whole number
+        /// of CSS px, WebView2's viewport is a device pixel taller than the
+        /// window (782 device px at 125 % lays out as 626.4 CSS, 783 px), and
+        /// a card filling it ran one row past the region, into the notch.
+        /// Capped by the screen, the card is taller than the window wants, so
+        /// the same value is its max-height too (panel.css's 100vh - 21px has
+        /// the same extra row). The minimum never exceeds 100vh - 21px, so a
+        /// window that shrinks before this script lands does not push the
+        /// footer off its bottom edge.
+        /// </summary>
+        private void PostCardHeight()
+        {
+            var c = _web.CoreWebView2;
+            if (c == null) return;
+            double css = (Height - Px(BottomMargin)) / _scale - TopMargin;
+            if (css < 40) return;
+            string v = css.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "px";
+            string min = "min(" + v + ", calc(100vh - " + (TopMargin + BottomMargin) + "px))";
+            string max = _requestedCss > _contentHeightCss ? v : "";
+            try
+            {
+                _ = c.ExecuteScriptAsync("(function () { var d = document.getElementById('drop'); if (!d) return;" +
+                                         " d.style.minHeight = '" + min + "'; d.style.maxHeight = '" + max + "'; })()");
+            }
+            catch (Exception e) { Log.Warn("card height: " + e.Message); }
+        }
+
+        /// <summary>
+        /// The card's last row inside the window region, between the bottom
+        /// corners, in window (device) px: where --screenshot checks that the
+        /// footer reaches the region's edge. A notch at the bottom would cross
+        /// it, but --screenshot never places the panel at the tray.
+        /// </summary>
+        public Rectangle BottomCardRow()
+        {
+            int x0 = Px(SideMargin) + Px(Radius), x1 = Px(SideMargin) + Px(PanelWidth) - Px(Radius);
+            return new Rectangle(x0, Height - Px(BottomMargin) - 1, x1 - x0, 1);
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]

@@ -21,8 +21,8 @@ They differ only in how the files are arranged once unzipped.
 
 | File | Size | Unzips to |
 |---|---|---|
-| `Manta Monitor 0.1.0 (single file).zip` | 1.8 MB | One file: `Manta Monitor.exe` |
-| `Manta Monitor 0.1.0 (portable, x64).zip` | 1.9 MB | `Manta Monitor.exe` and an `app` folder |
+| `Manta Monitor 0.2.0 (single file).zip` | 1.8 MB | One file: `Manta Monitor.exe` |
+| `Manta Monitor 0.2.0 (portable, x64).zip` | 1.9 MB | `Manta Monitor.exe` and an `app` folder |
 
 Take the single file unless you have a reason not to. The folder version keeps
 its libraries as ordinary files on disk, which makes them easy to inspect and
@@ -106,7 +106,7 @@ dashes where those readings would be.
 
 ### The panel
 
-- **COMPACT** — one line per subsystem: CPU, GPU, memory, disk, network
+- **COMPACT** — one line per subsystem: CPU, each GPU, memory, disk, network
 - **FULL** — everything, including per-core load, clocks, power, storage per
   drive, every network interface, and battery on a laptop
 - **Gear icon** — settings
@@ -156,6 +156,55 @@ Plug the pad in by **USB in wired / native mode** — the 2.4 GHz dongle and
 Bluetooth do not carry this data. Then turn on **SEND TO MANTA** at the bottom
 of the panel. Settings → MANTA LINK shows whether the pad was found.
 
+### More than one GPU
+
+The panel shows **every GPU** in your PC — the graphics built into the
+processor and every graphics card — each with its own load, temperature, power,
+clock speed and video memory.
+
+The Manta pad has room for one GPU, so one of them is sent to it. **By default
+that is the first GPU Windows lists, which is the one your main display is
+plugged into.** The panel marks it with a **MANTA** tag, and the tray icon's
+GPU reading follows the same one, so the pad, the panel and the tray always
+agree.
+
+To send a different GPU: **gear icon → MANTA LINK → GPU** and click it.
+**AUTO** goes back to the default. The choice is remembered. On a PC with only
+one GPU there is nothing to choose and the GPU line does not appear — unless a
+GPU you chose earlier is no longer there: then the line shows **AUTO** and your
+one GPU, so that you can clear the old choice.
+
+If the GPU you chose is not found when Manta Monitor starts — an external GPU
+unplugged, a card removed, a graphics driver being reinstalled — the pad gets
+the first GPU and Settings says *SAVED GPU NOT FOUND*. Your choice is kept
+until you click **AUTO** or another GPU: the next time Manta Monitor starts
+with that GPU present, it is sent again. If it is gone for good, click
+**AUTO**: the note goes away, and on a PC left with one GPU so does the GPU
+line.
+
+Manta Monitor looks for GPUs only when it starts. After adding or removing one
+— plugging in an external GPU, say — quit it and start it again so the list
+matches.
+
+To see the order Windows gives your GPUs, run `Manta Monitor.exe --sensors`.
+It writes `data\sensors.txt`, which starts with every GPU in that order and
+which one is being sent.
+
+With two or more GPUs from the same maker (two NVIDIA cards, or an AMD card
+beside AMD processor graphics), each GPU's video memory is read from Windows
+for that GPU rather than from the maker's monitoring library, which can mix
+the cards up. The source is
+chosen once at start-up, so a card's memory size never changes while the app
+runs; the `vram` line under each GPU in `sensors.txt` says which source it
+uses.
+
+A graphics card's power is the whole card's draw. The graphics built into an
+AMD Ryzen processor can show **—** for power, with or without administrator
+rights: on a Ryzen 7000 desktop processor, for one, the driver gives no figure
+for the graphics alone, and the readings it does give are not their draw. The
+`power` line under each GPU in `sensors.txt` names the sensor the figure comes
+from, or the sensors left out.
+
 ---
 
 ## What needs administrator rights
@@ -168,8 +217,10 @@ These read **—** until you use **ENABLE** (Step 5):
 
 These work without any of that:
 
-- GPU load, temperature, clock and power
-- Memory used / total, swap
+- GPU load, temperature, clock and power (AMD processor graphics can show no
+  power either way — see *More than one GPU*)
+- Memory used / total, and swap — on Windows that is the page file
+  (`pagefile.sys`): how much of it is in use, out of its current size
 - Network throughput per adapter
 - Battery charge and time remaining on a laptop
 - CPU load, overall and per core
@@ -178,16 +229,9 @@ These work without any of that:
 
 - **Per-app FPS.** The frame-rate counter needs a capture backend that is not in
   the portable build, so FPS reads **—**. Nothing else depends on it.
-- **Two GPUs at once.** The panel shows one adapter. On a PC with an
-  integrated chip plus a discrete card, it auto-picks the one with the most
-  dedicated video memory — your discrete card, not the one built into the
-  processor. On a PC with **two real discrete GPUs**, that guess has no
-  principled way to know which one you mean; run `Manta Monitor.exe
-  --sensors` to write `data\sensors.txt` with every adapter's exact name,
-  then close the app, add `"gpuOverride": "<part of that name>"` to
-  `data\settings.json` — for example `"gpuOverride": "3090"` — and start it
-  again. Whichever adapter it picks is still the only one shown; the other
-  one's readings are not tracked at all.
+- **More than one GPU on the pad.** Every GPU is shown in the panel, but the pad
+  has one GPU slot, so it shows the one you pick — see *More than one GPU*
+  above.
 
 ---
 
@@ -211,6 +255,19 @@ SMART needs the same elevation.
 not in wired / native mode. Also try a different USB-C cable — charge-only
 cables are common and carry no data.
 
+**The panel came up with default settings.** The log says why:
+
+- *settings: cannot open ...* — another program (an antivirus scan, a sync
+  tool) had `settings.json` locked when the app started. The app runs on
+  defaults until you quit and does **not** save anything in that time, so your
+  file is untouched. Quit and start Manta Monitor again.
+- *settings unreadable, using defaults* — the file is damaged. The app keeps a
+  copy as `settings.json.corrupt` and saves a new `settings.json` at your next
+  change.
+- *settings: "theme.base" is an array, not a string ...* (or similar) — a
+  hand-edited value of the wrong kind. That one value is left at its default;
+  the rest of your settings load.
+
 **Something else.** The app writes `data\manta-monitor.log`. It records what
 hardware was detected and what failed, and is the right thing to send with a
 bug report.
@@ -225,7 +282,8 @@ writes goes in there and nowhere else, which is what makes it portable:
 | In `data\` | What it is |
 |---|---|
 | `settings.json` | Your settings. Delete it to start fresh. |
-| `manta-monitor.log` | Diagnostic log |
+| `settings.json.corrupt` | Only after a damaged `settings.json` was replaced: a copy of the damaged file |
+| `manta-monitor.log` | Diagnostic log. Past 2 MB it is renamed `manta-monitor.log.1` (replacing the previous one) and a new log starts, so the two together stay around 4 MB |
 | `webview-data\` | Panel rendering cache |
 | `LICENSE`, `THIRD-PARTY-NOTICES.md` | Licences, written out by the single-file build |
 | `WebView2Loader.dll` | Written out by the single-file build — see below |

@@ -16,6 +16,7 @@ import glob
 import json
 import math
 import os
+import re
 import struct
 import time
 
@@ -30,6 +31,7 @@ VIDPIDS = (
     "00001A34:00000836",
 )
 SEND_HZ = 1.0
+SYS = "/sys"                     # test_protocol.py points this at a fake tree
 FPS_DIR = "/tmp/manta-fps"
 USER_HOME = getattr(decky, "DECKY_USER_HOME", "/home/deck")
 SETTINGS = os.path.join(getattr(decky, "DECKY_PLUGIN_SETTINGS_DIR", "/tmp"), "manta-link.json")
@@ -89,6 +91,22 @@ def encode_sysmon(s):
     ] + [0] * 54)
 
 
+def drm_cards():
+    """Device directories of /sys/class/drm/cardN, in numeric N order.
+
+    protocol/gpus.md's "first GPU on the system". The directory also holds
+    connectors (card0-DP-1) and render nodes, and a plain sorted() puts card10
+    before card2.
+    """
+    base = os.path.join(SYS, "class", "drm")
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return []
+    nums = sorted(int(n[4:]) for n in names if re.fullmatch(r"card\d+", n))
+    return [os.path.join(base, "card%d" % n, "device") for n in nums]
+
+
 # ── sensors (sysfs / procfs — all present on the Deck's Van Gogh APU) ────────
 
 class Sensors:
@@ -115,40 +133,55 @@ class Sensors:
         # temperature for both halves; acpitz is the last resort. k10temp is
         # still preferred first so this keeps working on a non-Deck AMD host.
         cands = {}
-        for m in glob.glob("/sys/class/hwmon/hwmon*"):
+        for m in glob.glob(os.path.join(SYS, "class", "hwmon", "hwmon*")):
             name = read_file(os.path.join(m, "name"))
             if not name:
                 continue
-            if name in ("k10temp", "amdgpu", "acpitz") and os.path.exists(os.path.join(m, "temp1_input")):
+            if name in ("k10temp", "acpitz") and os.path.exists(os.path.join(m, "temp1_input")):
                 cands.setdefault(name, os.path.join(m, "temp1_input"))
-            if name == "amdgpu":
-                if os.path.exists(os.path.join(m, "temp1_input")):
-                    self.hw_gpu_temp = os.path.join(m, "temp1_input")
-                for p in ("power1_average", "power1_input"):
-                    if os.path.exists(os.path.join(m, p)):
-                        self.hw_gpu_power = os.path.join(m, p)
-                        break
             # The fan the plan called one of the two sensors a handheld
             # obviously wants. It exists; nothing was reading it.
             if name == "steamdeck_hwmon" and os.path.exists(os.path.join(m, "fan1_input")):
                 self.hw_fan = os.path.join(m, "fan1_input")
+
+        # Every GPU field comes from ONE card: the first DRM card, in numeric
+        # order, that amdgpu drives - and that card's own hwmon. Load and VRAM
+        # used to come from the first card with a metrics table while
+        # temperature and power came from whichever amdgpu hwmon enumerated
+        # LAST, so on a PC with two AMD GPUs the pad could show one card's load
+        # beside the other card's temperature. The Deck has one APU, where
+        # both rules land on the same card and nothing changes.
+        #
+        # Card numbering is not stable and is not always 0: a Steam machine with
+        # a discrete card, or simply a different probe order, puts amdgpu on
+        # card1. The metrics table was hardcoded to card0 once, so on any such
+        # host it silently fell back to the spiky gpu_busy_percent path the
+        # table exists to replace.
+        for c in drm_cards():
+            gm = os.path.join(c, "gpu_metrics")
+            if os.path.exists(gm) or os.path.exists(os.path.join(c, "gpu_busy_percent")):
+                self.drm = c
+                self.gpu_metrics_path = gm if os.path.exists(gm) else None
+                break
+        card_hwmons = sorted(glob.glob(os.path.join(self.drm, "hwmon", "hwmon*"))) if self.drm else []
+        for m in card_hwmons:
+            if read_file(os.path.join(m, "name")) != "amdgpu":
+                continue
+            if os.path.exists(os.path.join(m, "temp1_input")):
+                self.hw_gpu_temp = os.path.join(m, "temp1_input")
+                # an APU's edge sensor doubles as the CPU fallback below
+                cands.setdefault("amdgpu", self.hw_gpu_temp)
+            for p in ("power1_average", "power1_input"):
+                if os.path.exists(os.path.join(m, p)):
+                    self.hw_gpu_power = os.path.join(m, p)
+                    break
+            break
+
         for src in ("k10temp", "amdgpu", "acpitz"):
             if src in cands:
                 self.hw_cpu_temp, self.cpu_temp_src = cands[src], src
                 break
-
-        # Card numbering is not stable and is not always 0: a Steam machine with
-        # a discrete card, or simply a different probe order, puts amdgpu on
-        # card1. The metrics table was hardcoded to card0, so on any such host it
-        # silently fell back to the spiky gpu_busy_percent path the table exists
-        # to replace.
-        for c in sorted(glob.glob("/sys/class/drm/card*/device")):
-            if os.path.exists(os.path.join(c, "gpu_metrics")):
-                self.drm, self.gpu_metrics_path = c, os.path.join(c, "gpu_metrics")
-                break
-            if self.drm is None and os.path.exists(os.path.join(c, "gpu_busy_percent")):
-                self.drm = c
-        for r in glob.glob("/sys/class/powercap/*"):
+        for r in glob.glob(os.path.join(SYS, "class", "powercap", "*")):
             n = read_file(os.path.join(r, "name"))
             if n in ("package-0", "psys") and os.path.exists(os.path.join(r, "energy_uj")):
                 self.rapl = os.path.join(r, "energy_uj")
@@ -452,7 +485,7 @@ class Pads:
         # report_descriptor for every hidraw node once a second is pure waste:
         # the answer only changes when a device is plugged or unplugged, and
         # that is visible far more cheaply as a change in the directory listing.
-        key = tuple(sorted(glob.glob("/sys/class/hidraw/hidraw*")))
+        key = tuple(sorted(glob.glob(os.path.join(SYS, "class", "hidraw", "hidraw*"))))
         if key == self._scan_key:
             return list(self._scan_hit)
         hits = self._scan(key)

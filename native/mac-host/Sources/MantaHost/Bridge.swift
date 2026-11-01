@@ -75,8 +75,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "resize":
             if let h = args.first as? Double { onResize?(h) }
         case "error":
-            FileHandle.standardError.write(
-                "panel JS error: \((args.first as? String) ?? "?")\n".data(using: .utf8)!)
+            writeStderr("panel JS error: \((args.first as? String) ?? "?")\n")
         default:
             reply(id, [:])
         }
