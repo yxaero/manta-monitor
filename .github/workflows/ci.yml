@@ -51,15 +51,15 @@ jobs:
     name: Linux host unit tests
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         # 3.9 is Debian 11's python3, the oldest install.sh supports.
         python-version: ['3.9', '3.11']
+    # The official Debian images rather than setup-python, which has no 3.9
+    # for the Ubuntu 26.04 that ubuntu-latest now is.
+    container: python:${{ matrix.python-version }}-slim
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
 
       # GTK-free: sensors, GPUs and the link run against fake sysfs trees,
       # and test_selection.py holds the resolver to the shared golden cases.

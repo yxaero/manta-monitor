@@ -348,12 +348,16 @@ namespace MantaMonitor
 
         /// <summary>
         /// One line for an exception. A FormatException raised here already
-        /// says which field is wrong; anything else keeps its type name too.
+        /// says which field is wrong; anything else keeps its type name and
+        /// the frame it was thrown in, since "Object reference not set" alone
+        /// says nothing about where (CI has no debugger to ask).
         /// </summary>
         private static string Describe(Exception ex)
         {
             string msg = (ex.Message ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-            return ex is FormatException ? msg : ex.GetType().Name + ": " + msg;
+            if (ex is FormatException) return msg;
+            string frame = (ex.StackTrace ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+            return ex.GetType().Name + ": " + msg + (frame != null ? " [" + frame + "]" : "");
         }
 
         /// <summary>
