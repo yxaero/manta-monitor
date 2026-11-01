@@ -44,12 +44,15 @@ Assume the same trap exists for `/rackets` until proven otherwise.
    does, so nothing needs editing after upload.
 
 2. **Stage it, if there are binaries to package.** `web/manta/index.html`
-   pulls together files from several build outputs (`Deliverable/Windows/`,
-   `Deliverable/macOS - Native Preview/`, etc.) via
-   `web/build-manta-page.ps1`, which copies everything into
-   `Deliverable/web-manta` with clean lower-case filenames and reprints the
-   SHA-256 of each binary so a mismatch against what the page claims is
-   obvious. If `rackets` has downloads too, copy that script to
+   pulls together files from one release's build outputs
+   (`Deliverable/Milestone 2/Windows/`, `.../macOS - Native Preview/`,
+   `.../Linux/`, etc.) via `web/build-manta-page.ps1 [-Release 'Milestone 2']`,
+   which copies everything into `Deliverable/<release>/web-manta` with clean
+   lower-case filenames, checks that every link on the page is there and that
+   the page's SHA-256 values match the binaries (it stops if not), and zips
+   the folder as `manta-site-update-<date>.zip` beside it. The checksums and
+   the download sizes on the buttons are written into `index.html` by hand
+   for each release. If `rackets` has downloads too, copy that script to
    `web/build-rackets-page.ps1` and adjust the `$map` list; run it with:
    ```
    pwsh -File web/build-rackets-page.ps1
