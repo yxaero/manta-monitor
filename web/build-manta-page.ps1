@@ -41,6 +41,7 @@ $map = @(
   @{ from = 'macOS - Native Preview/Install and Use - macOS.pdf';          to = 'manual-macos.pdf' }
   @{ from = 'Linux/manta-monitor-*-linux.tar.gz';                     to = 'manta-monitor-linux.tar.gz' }
   @{ from = 'Linux/Install and Use - Linux.pdf';                      to = 'manual-linux.pdf' }
+  @{ from = 'Linux/Install and Use - Linux (Beginners).pdf';          to = 'manual-linux-beginners.pdf' }
   @{ from = 'Steam Deck/manta-link.zip';                              to = 'manta-link.zip' }
   @{ from = 'Steam Deck/Install and Use - Steam Deck.pdf';            to = 'manual-steam-deck.pdf' }
   @{ from = 'Open Source Dependencies.pdf';                           to = 'open-source-dependencies.pdf' }
