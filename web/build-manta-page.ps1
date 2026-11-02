@@ -1,7 +1,7 @@
 # Stages everything that goes to www.gridconfigurator.cn/manta into one folder,
 # and zips that folder for the upload.
 #
-#   pwsh -File web/build-manta-page.ps1                       # Deliverable/Milestone 2
+#   pwsh -File web/build-manta-page.ps1                       # Deliverable/Milestone 2.1
 #   pwsh -File web/build-manta-page.ps1 -Release 'Milestone 3'
 #
 # Reads the release from Deliverable/<Release> and writes
@@ -14,7 +14,7 @@
 # Steam Deck plugin URL in particular has to survive being pasted by hand into
 # Decky.
 
-param([string]$Release = 'Milestone 2')
+param([string]$Release = 'Milestone 2.1')
 
 $ErrorActionPreference = 'Stop'
 $repo  = Split-Path -Parent $PSScriptRoot
