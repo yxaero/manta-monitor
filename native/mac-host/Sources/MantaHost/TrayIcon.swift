@@ -80,20 +80,39 @@ enum TrayIcon {
 
     /// One metric's figure as the menu bar text shows it.
     static func text(_ id: String, _ s: [String: Any]) -> String {
-        func fmt(_ v: Double?, _ suf: String) -> String { v.map { "\(Int($0.rounded()))\(suf)" } ?? "—" }
+        let (v, suf) = reading(id, s)
+        return v.map { "\(Int($0.rounded()))\(suf)" } ?? "—"
+    }
+
+    private static func reading(_ id: String, _ s: [String: Any]) -> (Double?, String) {
         switch id {
-        case "cpu": return fmt(((s["cpu"] as? [String: Any])?["load"]) as? Double, "%")
-        case "gpu": return fmt(((s["gpu"] as? [String: Any])?["load"]) as? Double, "%")
-        case "ram": return fmt(value("ram", s), "%")
-        case "temp": return fmt(((s["cpu"] as? [String: Any])?["temp"]) as? Double, "°")
-        case "bat": return fmt(value("bat", s), "%")
-        case "net", "disk": return fmt(value(id, s), "M")
-        default: return "—"
+        case "cpu": return (((s["cpu"] as? [String: Any])?["load"]) as? Double, "%")
+        case "gpu": return (((s["gpu"] as? [String: Any])?["load"]) as? Double, "%")
+        case "ram": return (value("ram", s), "%")
+        case "temp": return (((s["cpu"] as? [String: Any])?["temp"]) as? Double, "°")
+        case "bat": return (value("bat", s), "%")
+        case "net", "disk": return (value(id, s), "M")
+        default: return (nil, "")
         }
     }
 
+    /// The menu bar text never changes width, so a reading going from 9% to
+    /// 10% does not push its neighbours, or the icons beside it, sideways.
+    /// Digits are tabular, and every figure is padded to its slot with figure
+    /// spaces (U+2007) - a no-reading shows a figure dash (U+2012) - which are
+    /// exactly one digit wide. MB/s gets four digits, the rest three.
+    static let titleFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+
+    static func slot(_ id: String, _ s: [String: Any]) -> String {
+        let (v, suf) = reading(id, s)
+        let width = autoScale.contains(id) ? 4 : 3
+        let cap = pow(10, Double(width)) - 1
+        let digits = v.map { String(Int(min(cap, max(0, $0.rounded())))) } ?? "\u{2012}"
+        return String(repeating: "\u{2007}", count: width - digits.count) + digits + suf
+    }
+
     static func title(cfg: Config, snapshot s: [String: Any]) -> String {
-        cfg.metrics.map { text($0, s) }.joined(separator: " ")
+        cfg.metrics.map { slot($0, s) }.joined(separator: " ")
     }
 
     /// Hover text for the status item, after updateTray() in main.js: the
