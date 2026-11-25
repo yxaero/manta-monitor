@@ -69,7 +69,7 @@ namespace MantaMonitor
         /// Explain the current state and offer the one thing we can actually do.
         /// Returns true if a restart was launched.
         /// </summary>
-        public static bool Prompt(bool msrWorking)
+        public static bool Prompt(bool msrWorking, string cpuName = null)
         {
             bool elevated = IsElevated();
             bool driver = IsDriverPresent();
@@ -83,38 +83,146 @@ namespace MantaMonitor
                 return false;
             }
 
-            var lines = new System.Collections.Generic.List<string>
+            // One string per paragraph, never hand-wrapped: MessageBox wraps at
+            // a width that depends on DPI and font, so a manual line break
+            // lands mid-line on some machines and leaves a ragged stub
+            // ("HWiNFO - if you" / "already run..."). For the same reason the
+            // status rows are short and unpadded - space-padding into columns
+            // does not line up in a proportional font.
+            var paras = new System.Collections.Generic.List<string>
             {
                 "Some sensors need extra access on Windows.",
-                "",
-                (elevated ? "  [on]  " : "  [off] ") + "Administrator rights  -  storage temperatures and SMART",
-                (driver  ? "  [on]  " : "  [off] ") + "PawnIO driver         -  CPU temperature, power and clocks",
-                "",
+                "Administrator rights: " + (elevated ? "ON" : "OFF") + Environment.NewLine +
+                "    storage temperatures and SMART" + Environment.NewLine +
+                "PawnIO driver: " + (driver ? "INSTALLED" : "NOT INSTALLED") + Environment.NewLine +
+                "    CPU temperature, power and clocks",
             };
+
+            if (!elevated)
+            {
+                if (!driver) paras.Add(DriverExplainer);
+                else paras.Add("The driver is installed, but it only answers programs running as administrator.");
+                paras.Add("Restart Manta Monitor with administrator rights now?");
+                var r = MessageBox.Show(Join(paras),
+                    "Manta Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes) return false;
+                return RestartElevated();
+            }
 
             if (!driver)
             {
-                lines.Add("Manta Monitor does not install drivers. PawnIO is a separate, signed,");
-                lines.Add("open-source driver, also used by LibreHardwareMonitor and HWiNFO - if you");
-                lines.Add("already run either of those, it is probably installed.");
-                lines.Add("");
-            }
-
-            if (elevated)
-            {
-                lines.Add("Everything else - CPU and GPU load, GPU temperature, VRAM, memory and");
-                lines.Add("network - is already being read and needs no special access.");
-                MessageBox.Show(string.Join(Environment.NewLine, lines),
-                    "Manta Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                // Elevated, no driver: the one thing left is outside our hands,
+                // so the useful move is a direct route to it - not an OK button.
+                paras.Add(DriverExplainer);
+                // NOT "quit and reopen": a normal launch is not elevated, and
+                // PawnIO only answers an administrator, so a plain reopen after
+                // installing still shows dashes. ENABLE again lands in the
+                // driver-present branch below, which restarts elevated.
+                paras.Add("Open the PawnIO download page now? After installing it, click ENABLE again " +
+                          "and Manta Monitor will restart with the driver.");
+                var r = MessageBox.Show(Join(paras),
+                    "Manta Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r == DialogResult.Yes) OpenDriverPage();
                 return false;
             }
 
-            lines.Add("Restart Manta Monitor with administrator rights now?");
-            var r = MessageBox.Show(string.Join(Environment.NewLine, lines),
-                "Manta Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (r != DialogResult.Yes) return false;
+            // Elevated AND the driver is there, yet no CPU temperature. If the
+            // driver predates this process, the sensors already tried it at
+            // start and a restart would only repeat that - offering one anyway
+            // is a loop the user can click round forever. Say so plainly, with
+            // the CPU name, since an unrecognised (too new) CPU is the usual
+            // cause once the driver is known to be loaded.
+            if (DriverPredatesProcess())
+            {
+                paras.Add("Manta Monitor started with the driver already installed, but this CPU's " +
+                          "temperature, power and clock sensors are still not reading, so restarting " +
+                          "will not change anything.");
+                paras.Add("CPU: " + (string.IsNullOrEmpty(cpuName) ? "unknown" : cpuName.Trim()));
+                paras.Add("The usual cause is a CPU too new for the sensor library in this version of " +
+                          "Manta Monitor. Less often, Windows blocks the driver - check Windows Security > " +
+                          "Device security > Core isolation > Memory integrity.");
+                paras.Add("Everything else - CPU and GPU load, GPU temperature, VRAM, memory and network - " +
+                          "is still being read.");
+                MessageBox.Show(Join(paras), "Manta Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Log.Info("sensor access: elevated, driver present before start, no CPU sensors; cpu=" + cpuName);
+                return false;
+            }
 
+            // Driver installed after we started (or its age is unknown): a
+            // restart is what binds it.
+            paras.Add("The driver is installed but the CPU sensors are not reading yet. If you installed it " +
+                      "while Manta Monitor was running, a restart picks it up. If they still show a dash " +
+                      "afterwards, Windows is probably blocking the driver - usually Core Isolation > " +
+                      "Memory Integrity in Windows Security.");
+            paras.Add("Restart Manta Monitor now?");
+            var rr = MessageBox.Show(Join(paras),
+                "Manta Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (rr != DialogResult.Yes) return false;
             return RestartElevated();
+        }
+
+        /// <summary>
+        /// Was the PawnIO driver file in place before this process started? If
+        /// so the sensors already had their chance at it. False when the file
+        /// cannot be found or dated, so the caller falls back to offering a
+        /// restart - the harmless guess.
+        /// </summary>
+        private static bool DriverPredatesProcess()
+        {
+            try
+            {
+                string image;
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO"))
+                    image = k?.GetValue("ImagePath") as string;
+                if (string.IsNullOrEmpty(image)) return false;
+
+                // Kernel-style paths: \SystemRoot\..., \??\C:\..., or relative
+                // to the Windows directory (System32\drivers\...).
+                var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                image = image.Trim('"');
+                if (image.StartsWith(@"\??\")) image = image.Substring(4);
+                else if (image.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase))
+                    image = Path.Combine(win, image.Substring(@"\SystemRoot\".Length));
+                else if (!Path.IsPathRooted(image)) image = Path.Combine(win, image);
+                if (!File.Exists(image)) return false;
+
+                // A reinstall can keep an old file date, so take the later of
+                // created/modified - "installed after we started" wins ties.
+                var fileTime = File.GetCreationTimeUtc(image);
+                var written = File.GetLastWriteTimeUtc(image);
+                if (written > fileTime) fileTime = written;
+                var started = Process.GetCurrentProcess().StartTime.ToUniversalTime();
+                return fileTime < started;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>PawnIO's own site - we point at it, we never ship it.</summary>
+        public const string DriverUrl = "https://pawnio.eu/";
+
+        private const string DriverExplainer =
+            "Manta Monitor does not install drivers. PawnIO is a separate, signed, open-source driver, " +
+            "also used by LibreHardwareMonitor and HWiNFO. If you already run either of those, it is " +
+            "probably installed. Everything else - CPU and GPU load, GPU temperature, VRAM, memory and " +
+            "network - is read without it.";
+
+        private static string Join(System.Collections.Generic.IEnumerable<string> paras) =>
+            string.Join(Environment.NewLine + Environment.NewLine, paras);
+
+        private static void OpenDriverPage()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(DriverUrl) { UseShellExecute = true });
+                Log.Info("opened driver page");
+            }
+            catch (Exception e)
+            {
+                Log.Warn("could not open driver page: " + e.Message);
+                MessageBox.Show("Could not open a browser. The driver is at:" + Environment.NewLine +
+                                Environment.NewLine + DriverUrl,
+                                "Manta Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
 
         private static bool RestartElevated()

@@ -218,12 +218,10 @@ namespace MantaMonitor.Sensors
             double? mb = a != null ? a.DedicatedVideoMb : (double?)null;
             if (!mb.HasValue)
             {
-                var s = h.Sensors.FirstOrDefault(x => x.SensorType == SensorType.SmallData && x.Value.HasValue &&
-                    x.Name.IndexOf("GPU Memory Total", StringComparison.OrdinalIgnoreCase) >= 0);
+                mb = HardwareMonitor.DataMb(h, "GPU Memory Total");
                 // An AMD or Intel adapter with no VRAM sensor at all has no
                 // VRAM of its own to report.
-                if (s == null) return true;
-                mb = s.Value;
+                if (!mb.HasValue) return true;
             }
             return mb.Value < 1536;
         }

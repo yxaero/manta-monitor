@@ -131,7 +131,7 @@ code{font-family:var(--fm);font-size:.94em}
       <div class="l">Distinct<br>licence families</div>
     </div>
     <div class="stat">
-      <div class="n">4</div>
+      <div class="n">3</div>
       <div class="l">Components with<br>unresolved terms</div>
     </div>
   </div>
@@ -221,10 +221,10 @@ code{font-family:var(--fm);font-size:.94em}
     <div style="width:11.1%;background:var(--bsd)">BSD × 3</div>
     <div style="width:11.1%;background:var(--ofl)">OFL × 3</div>
     <div style="width:7.4%;background:var(--lgpl)">LGPL × 2</div>
-    <div style="width:3.7%;background:var(--mpl)"></div>
+    <div style="width:7.4%;background:var(--mpl)"></div>
     <div style="width:3.7%;background:var(--apache)"></div>
     <div style="width:3.7%;background:var(--ms)"></div>
-    <div style="width:14.8%;background:var(--unk)">UNRESOLVED × 4</div>
+    <div style="width:11.1%;background:var(--unk)">UNRESOLVED × 3</div>
   </div>
 
   <div class="legend">
@@ -232,10 +232,10 @@ code{font-family:var(--fm);font-size:.94em}
     <div class="lg"><i class="sw" style="background:var(--bsd)"></i><div><b>BSD-style — 3</b><span>Chromium, hidapi (elected), Aga.Controls</span></div></div>
     <div class="lg"><i class="sw" style="background:var(--ofl)"></i><div><b>SIL OFL 1.1 — 3</b><span>Rajdhani, Barlow, JetBrains Mono</span></div></div>
     <div class="lg"><i class="sw" style="background:var(--lgpl)"></i><div><b>LGPL-2.1 — 2</b><span>@decky/api, @decky/ui</span></div></div>
-    <div class="lg"><i class="sw" style="background:var(--mpl)"></i><div><b>MPL-2.0 — 1</b><span>LibreHardwareMonitorLib</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--mpl)"></i><div><b>MPL-2.0 — 2</b><span>LibreHardwareMonitorLib, DiskInfoToolkit</span></div></div>
     <div class="lg"><i class="sw" style="background:var(--apache)"></i><div><b>Apache-2.0 — 1</b><span>HidSharp</span></div></div>
     <div class="lg"><i class="sw" style="background:var(--ms)"></i><div><b>Microsoft SDK — 1</b><span>WebView2 (redistributable, not OSS)</span></div></div>
-    <div class="lg"><i class="sw" style="background:var(--unk)"></i><div><b>Unresolved — 4</b><span>PawnIO, RAMSPDToolkit-NDD, DiskInfoToolkit, BlackSharp.Core</span></div></div>
+    <div class="lg"><i class="sw" style="background:var(--unk)"></i><div><b>Unresolved — 3</b><span>PawnIO, RAMSPDToolkit-NDD, BlackSharp.Core</span></div></div>
   </div>
 
   <div class="foot"><span>Manta Monitor — Open Source Dependency Report</span><span>Page 1 of 2</span></div>
@@ -275,9 +275,9 @@ code{font-family:var(--fm);font-size:.94em}
   <table style="margin-bottom:5mm">
     <tr><th style="width:26%">Component</th><th style="width:15%">Licence</th><th>What it obliges, and how it is met</th></tr>
     <tr>
-      <td class="c"><b>LibreHardwareMonitorLib</b><br><span class="dim">Windows sensors</span></td>
+      <td class="c"><b>LibreHardwareMonitorLib</b> 0.9.7-pre785<br><b>DiskInfoToolkit</b> 2.2.2<br><span class="dim">Windows sensors</span></td>
       <td><span class="pill" style="background:var(--mpl)">MPL-2.0</span></td>
-      <td><b>File-level copyleft.</b> Does not affect Manta Monitor's own MIT files, but the licence text must ship with the binaries and the source of the covered files must be offered. Redistributed unmodified from NuGet; source is public upstream. <b>Met.</b></td>
+      <td><b>File-level copyleft.</b> Does not affect Manta Monitor's own MIT files, but the licence text must ship with the binaries and the source of the covered files must be offered. Redistributed unmodified from NuGet; source is public upstream. The 0.9.7 library brings <code>DiskInfoToolkit</code> (drive sensors) into the Windows app with it, declared MPL-2.0 on NuGet and met the same way. <b>Met.</b></td>
     </tr>
     <tr>
       <td class="c"><b>@decky/api, @decky/ui</b><br><span class="dim">Steam Deck panel</span></td>
@@ -324,10 +324,10 @@ code{font-family:var(--fm);font-size:.94em}
 
   <h2>Open items <span>must be settled before distribution</span></h2>
   <div class="note warn" style="margin-bottom:4mm">
-    <b>All four sit in the legacy bundled-LibreHardwareMonitor path only</b> — the folder the
+    <b>All three sit in the legacy bundled-LibreHardwareMonitor path only</b> — the folder the
     Electron Windows build shipped. The native Windows host references
     <code>LibreHardwareMonitorLib</code> from NuGet instead, which carries none of them.
-    <b>Completing the migration away from the Electron Windows build closes all four at once.</b>
+    <b>Completing the migration away from the Electron Windows build closes all three at once.</b>
   </div>
 
   <table>
@@ -338,9 +338,9 @@ code{font-family:var(--fm);font-size:.94em}
       <td><code>LibreHardwareMonitor.exe</code> embeds the installer as a resource and installs a <b>third-party kernel-mode driver</b> on first run, to read CPU MSRs. Redistribution and commercial terms are undetermined; written permission is required, or the driver must become a separate, disclosed, user-initiated install. The <b>library</b> does not contain the installer — it simply reports no CPU temperature when the driver is absent.</td>
     </tr>
     <tr>
-      <td class="c"><b>RAMSPDToolkit-NDD</b> 1.4.2<br><b>DiskInfoToolkit</b> 1.1.2<br><b>BlackSharp.Core</b> 1.0.7</td>
+      <td class="c"><b>RAMSPDToolkit-NDD</b> 1.4.2<br><b>BlackSharp.Core</b> 1.0.7</td>
       <td><span class="pill" style="background:var(--unk)">NO LICENCE</span></td>
-      <td>Three DLLs in the bundled folder carry a copyright string but <b>no declared licence</b>, and are unsigned. Upstream RAMSPDToolkit is MPL-2.0, but the <code>-NDD</code> suffix indicates a modified build, which would carry a source obligation for the modifications. Resolve with upstream, or eliminate by migrating.</td>
+      <td>Two DLLs in the bundled folder carry a copyright string but <b>no declared licence</b>, and are unsigned. (A third, <code>DiskInfoToolkit</code>, was listed here too; its NuGet package declares MPL-2.0, so it moved to the obligations table above.) Upstream RAMSPDToolkit is MPL-2.0, but the <code>-NDD</code> suffix indicates a modified build, which would carry a source obligation for the modifications. Resolve with upstream, or eliminate by migrating.</td>
     </tr>
     <tr>
       <td class="c"><b>Webfonts</b><br><span class="dim">Rajdhani, Barlow, JetBrains Mono</span></td>

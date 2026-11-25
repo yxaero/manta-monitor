@@ -303,7 +303,7 @@ namespace MantaMonitor
                             // The ENABLE button in Settings. The panel sends this
                             // key; until now nothing handled it and the button
                             // silently did nothing.
-                            if (SensorAccess.Prompt(_hw != null && _hw.MsrAvailable))
+                            if (SensorAccess.Prompt(_hw != null && _hw.MsrAvailable, _hw?.CpuName))
                             {
                                 _tray.Visible = false;
                                 Application.Exit();      // the elevated copy takes over

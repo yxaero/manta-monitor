@@ -11,7 +11,7 @@ or depends on the components below. Versions are as verified in this tree.
 
 ## Bundled native components (Windows)
 
-### LibreHardwareMonitor — 0.9.6
+### LibreHardwareMonitor — LibreHardwareMonitorLib 0.9.7-pre785
 **Mozilla Public License 2.0 (MPL-2.0)** · https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
 
 Used for CPU/GPU/storage sensor access. MPL-2.0 is file-level copyleft: it does
@@ -20,6 +20,14 @@ accompany the binaries and the source of the covered files must be offered.
 Redistributed **unmodified**; source is available at the URL above.
 
 Full licence text: https://www.mozilla.org/en-US/MPL/2.0/
+
+### DiskInfoToolkit — 2.2.2
+**Mozilla Public License 2.0 (MPL-2.0)** (as declared on its NuGet package) ·
+https://github.com/Blacktempel/DiskInfoToolkit
+
+Drive sensors. A dependency of LibreHardwareMonitorLib 0.9.7, shipped in the
+Windows app as `DiskInfoToolkit.dll` plus two resource assemblies. Redistributed
+**unmodified** from NuGet; source is available at the URL above.
 
 Note: the copy under `lhm/` also ships LibreHardwareMonitor's own dependencies —
 `HidSharp` 2.6.4 (Apache-2.0, © James F. Bellinger / Illusory Studios LLC),
@@ -124,7 +132,8 @@ declared licence**, and are unsigned:
   `-NDD` suffix indicates a modified build, which would carry a source
   obligation for the modifications.
 - `DiskInfoToolkit.dll` 1.1.2 — contains CrystalDiskInfo-derived SMART logic
-  and vendor SDK bindings.
+  and vendor SDK bindings. (Its NuGet package, 1.1.2 and 2.2.2 alike, declares
+  MPL-2.0; the native Windows app ships 2.2.2 on that basis - see above.)
 - `BlackSharp.Core.dll` 1.0.7 — unknown.
 
 Resolve with upstream, or eliminate: the commercialisation plan replaces the
