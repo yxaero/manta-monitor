@@ -25,7 +25,11 @@
     <Copyright>© 2026 Genki</Copyright>
     <!-- Version feeds the product version - Application.ProductVersion, which
          heads every log - and defaults to 1.0.0 when unset. -->
-    <Version>0.2.0</Version>
+    <!-- "-beta" lives only here, in the product version: AssemblyVersion and
+         FileVersion must stay four plain numbers. No "+<commit>" suffix, so
+         the log and Properties > Details read exactly "0.2.0-beta". -->
+    <Version>0.2.0-beta</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyVersion>0.2.0.0</AssemblyVersion>
     <FileVersion>0.2.0.0</FileVersion>
     <!-- Empty version resources are an AV heuristic in their own right. -->
@@ -53,7 +57,11 @@
          only the sensor modules. So referencing it cannot install a driver
          behind the user's back; it simply reports no CPU temperature when the
          driver is absent. That is what makes "unprivileged by default" honest. -->
-    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <!-- 0.9.7 pre-release, not 0.9.6: 0.9.6 has no Panther Lake entry, so
+         an Intel Core Ultra series 3 laptop (e.g. Ultra 7 355) read no CPU
+         temperature, power or clocks even elevated with PawnIO installed.
+         Move to 0.9.7 stable once it is published. -->
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.7-pre785" />
 
     <!-- Manta HID link. Already a LibreHardwareMonitor dependency, so this is
          not a new third party. -->

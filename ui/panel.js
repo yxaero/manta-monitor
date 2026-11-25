@@ -810,7 +810,13 @@ function renderLink() {
   }
 }
 let sensorAccessAt = 0;
-let sensorAccess = null;        // {available, error} pushed from main
+let sensorAccess = null;        // {available, error, elevated?, driver?} pushed from main
+// Already elevated with no driver: admin is not what is missing, so saying
+// "NEED ADMIN" sends the user round in a circle. The native Windows host sends
+// elevated/driver; the Electron one does not, and keeps the old wording.
+function driverIsWhatsMissing() {
+  return !!sensorAccess && sensorAccess.elevated === true && sensorAccess.driver === false;
+}
 function renderSensorBanner() {
   const b = el('sensor-banner');
   if (!b) return;
@@ -821,7 +827,8 @@ function renderSensorBanner() {
   hide(b, platform !== 'win32' || !!on || sim);
   set('sensor-banner-text', waiting
     ? 'WAITING — ACCEPT THE ADMIN PROMPT…'
-    : 'CPU TEMP, POWER AND CLOCKS NEED ADMIN');
+    : driverIsWhatsMissing() ? 'CPU TEMP, POWER AND CLOCKS NEED PAWNIO'
+      : 'CPU TEMP, POWER AND CLOCKS NEED ADMIN');
   const go = el('sensor-banner-go');
   if (go) hide(go, waiting);
   reportHeight();
@@ -1126,7 +1133,11 @@ buildGpuRows(gpuView({ host: {}, gpu: {} }));
 
   window.monitor.onSample(ingest);
   window.monitor.onLink(st => { linkSt = st; renderLink(); });
-  window.monitor.onSensorAccess(st => { sensorAccess = st; renderSensorAccess(); });
+  // A push means main has finished handling the request - the user answered
+  // the dialog, or no admin prompt was ever coming (already elevated). Either
+  // way stop showing "ACCEPT THE ADMIN PROMPT"; a restart that is under way
+  // replaces this whole panel anyway.
+  window.monitor.onSensorAccess(st => { sensorAccess = st; sensorAccessAt = 0; renderSensorAccess(); });
   // notch side + position follow where the panel opens relative to the tray
   window.monitor.onPlacement(applyPlacement);
 })();

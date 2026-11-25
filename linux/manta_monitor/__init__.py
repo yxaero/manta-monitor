@@ -9,5 +9,5 @@ Everything but app.py is GTK-free, so --dump, --conformance and the unit tests
 run on a headless box with nothing but Python installed.
 """
 
-VERSION = "0.2.0"
+VERSION = "0.2.0-beta"
 APP_ID = "com.genki.MantaMonitor"

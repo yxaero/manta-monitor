@@ -1,7 +1,7 @@
 # Stages everything that goes to www.gridconfigurator.cn/manta into one folder,
 # and zips that folder for the upload.
 #
-#   pwsh -File web/build-manta-page.ps1                       # Deliverable/Milestone 2
+#   pwsh -File web/build-manta-page.ps1                       # Deliverable/Milestone 2.2
 #   pwsh -File web/build-manta-page.ps1 -Release 'Milestone 3'
 #
 # Reads the release from Deliverable/<Release> and writes
@@ -14,7 +14,7 @@
 # Steam Deck plugin URL in particular has to survive being pasted by hand into
 # Decky.
 
-param([string]$Release = 'Milestone 2')
+param([string]$Release = 'Milestone 2.2')
 
 $ErrorActionPreference = 'Stop'
 $repo  = Split-Path -Parent $PSScriptRoot
@@ -41,6 +41,7 @@ $map = @(
   @{ from = 'macOS - Native Preview/Install and Use - macOS.pdf';          to = 'manual-macos.pdf' }
   @{ from = 'Linux/manta-monitor-*-linux.tar.gz';                     to = 'manta-monitor-linux.tar.gz' }
   @{ from = 'Linux/Install and Use - Linux.pdf';                      to = 'manual-linux.pdf' }
+  @{ from = 'Linux/Install and Use - Linux (Beginners).pdf';          to = 'manual-linux-beginners.pdf' }
   @{ from = 'Steam Deck/manta-link.zip';                              to = 'manta-link.zip' }
   @{ from = 'Steam Deck/Install and Use - Steam Deck.pdf';            to = 'manual-steam-deck.pdf' }
   @{ from = 'Open Source Dependencies.pdf';                           to = 'open-source-dependencies.pdf' }

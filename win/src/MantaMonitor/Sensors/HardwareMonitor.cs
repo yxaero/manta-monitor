@@ -48,6 +48,9 @@ namespace MantaMonitor.Sensors
         public bool MsrAvailable { get; private set; }
         public string LastError { get; private set; }
 
+        /// <summary>The CPU as the sensor library names it; null before Open.</summary>
+        public string CpuName => _cpuName;
+
         private volatile GpuChoice _gpuChoice;
 
         /// <summary>
@@ -133,7 +136,7 @@ namespace MantaMonitor.Sensors
             _threadCount = Environment.ProcessorCount;
 
             var mem = PhysicalMemory();
-            var total = Val(mem, SensorType.Data, "Memory Used") + Val(mem, SensorType.Data, "Memory Available");
+            var total = DataGb(mem, "Memory Used") + DataGb(mem, "Memory Available");
             if (total.HasValue && total.Value > 0) _memLine = Math.Round(total.Value) + " GB";
         }
 
@@ -209,6 +212,40 @@ namespace MantaMonitor.Sensors
         /// running machine: temperature, clock, package power. NOT for load,
         /// where 0 is perfectly real.
         /// </summary>
+        /// <summary>
+        /// Size sensors in the units the rest of this app was written in: MB
+        /// for VRAM, GB for system memory (both binary, as the library always
+        /// used). LibreHardwareMonitorLib 0.9.7 folded SmallData (which was MB)
+        /// into Data and moved every Data sensor to BYTES - system memory was
+        /// GB. Measured on this machine's 3090 and 64 GB, 0.9.7-pre785. Every
+        /// size read goes through here, so a library unit change has one place
+        /// to land instead of a panel showing 9356055552 MB.
+        /// </summary>
+        internal const double BytesPerMb = 1024.0 * 1024.0, BytesPerGb = BytesPerMb * 1024.0;
+        internal static double? DataMb(IHardware hw, string nameContains) => Val(hw, SensorType.Data, nameContains) / BytesPerMb;
+        private static double? DataGb(IHardware hw, string nameContains) => Val(hw, SensorType.Data, nameContains) / BytesPerGb;
+
+        /// <summary>
+        /// A drive's actual temperature, never one of its limits. 0.9.7 lists
+        /// drives without elevation, and there the only temperature sensors
+        /// are the NVMe "Warning Temperature" and "Critical Temperature"
+        /// thresholds (70 and 75 on this machine's 990 PRO). A plain name match
+        /// on "Temperature" took the warning limit and showed a steady "70" as
+        /// the drive's temperature. So: the first real reading - "Temperature",
+        /// "Temperature 1", "Composite Temperature" - and a dash otherwise.
+        /// </summary>
+        private static double? DiskTemp(IHardware hw)
+        {
+            if (hw == null) return null;
+            var s = hw.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Temperature && x.Value.HasValue &&
+                Math.Abs(x.Value.Value) > 0.0001 &&
+                x.Name.IndexOf("Warning", StringComparison.OrdinalIgnoreCase) < 0 &&
+                x.Name.IndexOf("Critical", StringComparison.OrdinalIgnoreCase) < 0 &&
+                x.Name.IndexOf("Threshold", StringComparison.OrdinalIgnoreCase) < 0 &&
+                x.Name.IndexOf("Limit", StringComparison.OrdinalIgnoreCase) < 0);
+            return s?.Value;
+        }
+
         private static double? ValNz(IHardware hw, SensorType type, params string[] nameContains)
         {
             if (hw == null) return null;
@@ -402,11 +439,11 @@ namespace MantaMonitor.Sensors
                 var facts = _gpus.Select(g => new VramFacts
                 {
                     Family = g.Hw.HardwareType.ToString(),
-                    LibraryHasPool = HasSensor(g.Hw, SensorType.SmallData, LibTotalName),
-                    LibTotal = Val(g.Hw, SensorType.SmallData, LibTotalName),
-                    LibUsed = Val(g.Hw, SensorType.SmallData, LibUsedName),
-                    HasD3dUsed = HasSensor(g.Hw, SensorType.SmallData, D3dUsedName),
-                    D3dUsed = Val(g.Hw, SensorType.SmallData, D3dUsedName),
+                    LibraryHasPool = HasSensor(g.Hw, SensorType.Data, LibTotalName),
+                    LibTotal = DataMb(g.Hw, LibTotalName),
+                    LibUsed = DataMb(g.Hw, LibUsedName),
+                    HasD3dUsed = HasSensor(g.Hw, SensorType.Data, D3dUsedName),
+                    D3dUsed = DataMb(g.Hw, D3dUsedName),
                     AdapterMb = g.AdapterVramMb,
                 }).ToList();
                 var verdicts = DecideVram(facts);
@@ -478,7 +515,7 @@ namespace MantaMonitor.Sensors
         private static GpuRead ReadGpu(GpuSlot g)
         {
             var gpu = g.Hw;
-            double? d3dUsed = Val(gpu, SensorType.SmallData, D3dUsedName);
+            double? d3dUsed = DataMb(gpu, D3dUsedName);
             double? vramUsed, vramTotal;
             if (g.VramDistrust != null)
             {
@@ -488,8 +525,8 @@ namespace MantaMonitor.Sensors
             }
             else
             {
-                vramUsed = Val(gpu, SensorType.SmallData, LibUsedName) ?? d3dUsed;
-                vramTotal = Val(gpu, SensorType.SmallData, LibTotalName);
+                vramUsed = DataMb(gpu, LibUsedName) ?? d3dUsed;
+                vramTotal = DataMb(gpu, LibTotalName);
             }
             // A property of the card (protocol/gpus.md): a poll that cannot
             // read it - a vendor API backing off, a suspended laptop dGPU -
@@ -609,8 +646,8 @@ namespace MantaMonitor.Sensors
             // read (Compose).
             double? cpuLoad = Val(cpu, SensorType.Load, "CPU Total");
             double? cpuTemp = ValNz(cpu, SensorType.Temperature, "Core (Tctl/Tdie)", "CPU Package", "Core Average");
-            double? memUsed = Val(mem, SensorType.Data, "Memory Used");
-            double? memAvail = Val(mem, SensorType.Data, "Memory Available");
+            double? memUsed = DataGb(mem, "Memory Used");
+            double? memAvail = DataGb(mem, "Memory Available");
             // Swap is the page file, read directly (Native.PageFileUsage). Not
             // the library's Virtual Memory node: that is the commit charge and
             // limit, RAM plus page file, and showed SWAP 92 GB on a 64 GB PC
@@ -655,7 +692,7 @@ namespace MantaMonitor.Sensors
                 .Select(h => (object)new
                 {
                     name = h.Name,
-                    temp = R1(Val(h, SensorType.Temperature, "Temperature")),
+                    temp = R1(DiskTemp(h)),
                     read = R1(Val(h, SensorType.Throughput, "Read Rate") / 1024.0 / 1024.0),
                     write = R1(Val(h, SensorType.Throughput, "Write Rate") / 1024.0 / 1024.0),
                     usedPct = R1(Val(h, SensorType.Load, "Used Space")),

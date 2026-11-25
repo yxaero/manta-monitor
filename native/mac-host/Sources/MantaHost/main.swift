@@ -376,6 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let cfg = TrayIcon.Config(settings: settings)
         button.image = TrayIcon.render(cfg: cfg, history: trayHistory, snapshot: latest)
         button.image?.isTemplate = cfg.graph == "off"
+        button.font = TrayIcon.titleFont
         button.title = cfg.text ? " " + TrayIcon.title(cfg: cfg, snapshot: latest) : ""
         button.toolTip = TrayIcon.tooltip(cfg: cfg, snapshot: latest, link: link?.status())
     }
