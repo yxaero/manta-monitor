@@ -45,8 +45,8 @@ Without it Manta Monitor runs as a normal window instead — see Step 4.
 ## Step 2 — Install
 
 ```bash
-tar xzf manta-monitor-0.2.0-linux.tar.gz
-cd manta-monitor-0.2.0-linux
+tar xzf manta-monitor-0.2.0-beta-linux.tar.gz
+cd manta-monitor-0.2.0-beta-linux
 ./install.sh
 ```
 

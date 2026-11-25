@@ -25,7 +25,11 @@
     <Copyright>© 2026 Genki</Copyright>
     <!-- Version feeds the product version - Application.ProductVersion, which
          heads every log - and defaults to 1.0.0 when unset. -->
-    <Version>0.2.0</Version>
+    <!-- "-beta" lives only here, in the product version: AssemblyVersion and
+         FileVersion must stay four plain numbers. No "+<commit>" suffix, so
+         the log and Properties > Details read exactly "0.2.0-beta". -->
+    <Version>0.2.0-beta</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyVersion>0.2.0.0</AssemblyVersion>
     <FileVersion>0.2.0.0</FileVersion>
     <!-- Empty version resources are an AV heuristic in their own right. -->

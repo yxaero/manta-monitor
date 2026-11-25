@@ -5,7 +5,7 @@ order. Each step says what you should see, so you know it worked before you
 move on.
 
 You need: a Linux computer with a desktop (Ubuntu, Debian, Linux Mint,
-Fedora…), your login password, and the file **`manta-monitor-0.2.0-linux.tar.gz`**.
+Fedora…), your login password, and the file **`manta-monitor-0.2.0-beta-linux.tar.gz`**.
 
 ---
 
@@ -40,7 +40,7 @@ command by hand instead.
 
 ## Step 1 — Put the file in your Downloads folder
 
-Save `manta-monitor-0.2.0-linux.tar.gz` to your **Downloads** folder. Your
+Save `manta-monitor-0.2.0-beta-linux.tar.gz` to your **Downloads** folder. Your
 web browser normally saves downloads there.
 
 ---
@@ -54,10 +54,10 @@ Paste these four lines into the terminal **one at a time**, pressing
 cd ~/Downloads
 ```
 ```bash
-tar xzf manta-monitor-0.2.0-linux.tar.gz
+tar xzf manta-monitor-0.2.0-beta-linux.tar.gz
 ```
 ```bash
-cd manta-monitor-0.2.0-linux
+cd manta-monitor-0.2.0-beta-linux
 ```
 ```bash
 ./install.sh
@@ -69,7 +69,7 @@ What they do: go to Downloads → unpack the file → go into the unpacked folde
 **It worked if** the last command prints:
 
 ```
-Installed Manta Monitor 0.2.0 to /home/yourname/.local/share/manta-monitor
+Installed Manta Monitor 0.2.0-beta to /home/yourname/.local/share/manta-monitor
 ```
 
 You can ignore the extra notes it prints under that line. Skip to **Step 4**.
@@ -146,7 +146,7 @@ Linux does not let apps talk to USB devices without permission. In the
 terminal, run:
 
 ```bash
-cd ~/Downloads/manta-monitor-0.2.0-linux
+cd ~/Downloads/manta-monitor-0.2.0-beta-linux
 ```
 ```bash
 ./install.sh --udev
@@ -168,8 +168,8 @@ Step 3.) Then:
 | `^[[200~` at the start of the line | Press **Ctrl + C**, then paste again |
 | `E: Unable to locate package gir1.2-gtk-3.0gir1.2-webkit2-4.1` | Two package names got stuck together. Copy the command again from its grey box in Step 3, or type it by hand |
 | `is not in the sudoers file` | See the end of Step 3 |
-| `tar: manta-monitor-0.2.0-linux.tar.gz: Cannot open` | The file is not in Downloads, or has a different name. Open the Files app, find it, and move it to Downloads |
-| `cd: manta-monitor-0.2.0-linux: No such file or directory` | You skipped the `tar` command. Run Step 2 again from the top |
+| `tar: manta-monitor-0.2.0-beta-linux.tar.gz: Cannot open` | The file is not in Downloads, or has a different name. Open the Files app, find it, and move it to Downloads |
+| `cd: manta-monitor-0.2.0-beta-linux: No such file or directory` | You skipped the `tar` command. Run Step 2 again from the top |
 | `./install.sh: Permission denied` | Run `sh install.sh` instead |
 | `manta-monitor: command not found` | Use the full command `~/.local/bin/manta-monitor`, or log out and in once |
 | The panel is blank | Start it from the terminal with `~/.local/bin/manta-monitor` and send us the messages it prints |

@@ -21,8 +21,8 @@ They differ only in how the files are arranged once unzipped.
 
 | File | Size | Unzips to |
 |---|---|---|
-| `Manta Monitor 0.2.0 (single file).zip` | 1.8 MB | One file: `Manta Monitor.exe` |
-| `Manta Monitor 0.2.0 (portable, x64).zip` | 1.9 MB | `Manta Monitor.exe` and an `app` folder |
+| `Manta Monitor 0.2.0 beta (single file).zip` | 2.0 MB | One file: `Manta Monitor.exe` |
+| `Manta Monitor 0.2.0 beta (portable, x64).zip` | 2.1 MB | `Manta Monitor.exe` and an `app` folder |
 
 Take the single file unless you have a reason not to. The folder version keeps
 its libraries as ordinary files on disk, which makes them easy to inspect and

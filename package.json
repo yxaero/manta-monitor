@@ -1,7 +1,7 @@
 {
   "name": "manta-monitor",
   "productName": "Manta Monitor",
-  "version": "0.2.0",
+  "version": "0.2.0-beta",
   "description": "Cross-platform hardware monitor tray app with telemetry streaming to a Genki Manta controller",
   "main": "src/main.js",
   "author": "Genki",
